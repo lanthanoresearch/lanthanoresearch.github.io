@@ -7289,6 +7289,18 @@ function showVoiceReport(title){
 
     panel.append(head, body);
 
+    if(!panel.dataset.live){
+      panel.dataset.live = "1";
+      const timer = setInterval(() => {
+        const bodyNow = panel.querySelector("pre");
+        if(!document.body.contains(panel) || !bodyNow){
+          clearInterval(timer);
+          return;
+        }
+        bodyNow.textContent = voiceLogLines.join("\n");
+      }, 1000);
+    }
+
   }catch{}
 }
 
@@ -13548,11 +13560,13 @@ async function generateKittenChunk(text, voiceName, speed){
 
     try{
       const { phonemize } = await loadKittenPhonemizer();
+      voiceLog("  turning text into sounds");
       phonemeText = await phonemizeKeepingPunctuation(prepareTextForKitten(text), phonemize);
     }catch(error){
       console.warn("Read Aloud: Kitten TTS phonemizer failed to load - falling back to unphonemized text (pronunciation will suffer, but this keeps audio playing):", error);
     }
 
+    voiceLog("  phonemes: " + phonemeText.length + " characters");
     const wordTokens = kittenBasicTokenize(phonemeText);
     const joined = wordTokens.join(" ");
 
@@ -13586,7 +13600,9 @@ async function generateKittenChunk(text, voiceName, speed){
       speed: new ort.Tensor("float32", new Float32Array([speed || 1]), [1])
     };
 
+    voiceLog("  running the model (" + tokens.length + " tokens)");
     const results = await runKittenInference(session, feeds);
+    voiceLog("  model returned");
     const output = Object.values(results)[0];
 
     if(!output || !output.data){
@@ -13799,6 +13815,71 @@ async function generateKokoroAudio(text, voiceName, speed){
 // one ends there's often nothing left to wait for at all.
 let kokoroPrefetch = null;
 
+// A line is voiced in pieces (about a sentence or two each). The pieces
+// are made one after another in the background, and the first one starts
+// playing the moment it is ready - on a slow phone that is a few seconds
+// instead of waiting for the whole paragraph.
+const kokoroJobSets = new Set();
+
+function startKokoroPieceJobs(text, voice, rate){
+
+  const pieces = splitTextForKitten(text);
+
+  const set = {
+    pieces,
+    wordCounts: pieces.map(piece => piece.text.split(" ").filter(Boolean).length),
+    jobs: [],
+    cancelled: false,
+    failed: false,
+    allDone: null
+  };
+
+  kokoroJobSets.add(set);
+
+  let chain = Promise.resolve();
+
+  pieces.forEach((piece, index) => {
+
+    const job = chain.then(async () => {
+
+      if(set.cancelled){
+        throw new Error("Cancelled: that line is no longer wanted.");
+      }
+
+      if(set.failed){
+        throw new Error("An earlier part of this line failed.");
+      }
+
+      const startedAt = Date.now();
+      voiceLog("part " + (index + 1) + "/" + pieces.length + " (" + piece.text.length + " chars) ...");
+
+      const result = await generateKittenChunk(piece.text, voice, rate);
+
+      voiceLog("  part " + (index + 1) + " done in " + ((Date.now() - startedAt) / 1000).toFixed(1) + "s, " + (result.data.length / result.sampleRate).toFixed(1) + "s of speech");
+
+      const speech = levelKittenAudio(softenKittenAudio(result.data, result.sampleRate));
+      const isLast = index === pieces.length - 1;
+      const gapSamples = isLast ? 0 : Math.round(((piece.sentenceEnd ? 0.28 : 0.14) / Math.max(0.5, rate || 1)) * result.sampleRate);
+
+      const data = new Float32Array(speech.length + gapSamples);
+      data.set(speech);
+
+      return { data, sampleRate: result.sampleRate, speechSamples: speech.length };
+    });
+
+    job.catch(() => {});
+    set.jobs.push(job);
+
+    chain = job.then(() => {}, () => { set.failed = true; });
+  });
+
+  set.allDone = chain.then(() => {
+    kokoroJobSets.delete(set);
+  });
+
+  return set;
+}
+
 function prefetchNextKokoroUnit(afterUnit){
 
   if(!neuralVoiceEnabled){
@@ -13809,44 +13890,28 @@ function prefetchNextKokoroUnit(afterUnit){
   const nextUnit = nextIndex > 0 ? reading.blocks[nextIndex] : null;
 
   if(!nextUnit){
-    // Either the end of this page's units (advanceToPage handles
-    // the page turn on its own) or afterUnit wasn't found at all -
-    // either way, nothing here yet to start rendering ahead of time.
     return;
   }
 
   const voice = kokoroVoiceName;
   const rate = currentReadRate();
 
-  // Already have (or are already fetching) exactly this - avoid
-  // kicking off a duplicate request for the same unit/voice/rate.
   if(kokoroPrefetch && kokoroPrefetch.unit === nextUnit && kokoroPrefetch.voice === voice && kokoroPrefetch.rate === rate){
     return;
   }
+
+  voiceLog("preparing the next line ahead");
 
   kokoroPrefetch = {
     unit: nextUnit,
     voice,
     rate,
-    promise: generateKokoroAudio(nextUnit.text, voice, rate).catch(error => {
-      // A failed prefetch isn't fatal on its own - it just means
-      // speakUnitWithKokoro will generate this unit fresh, the same
-      // as if nothing had been prefetched at all, when it's actually
-      // needed.
-      console.warn("Read Aloud: Kokoro prefetch failed (will retry when needed):", error);
-      return null;
-    })
+    set: startKokoroPieceJobs(nextUnit.text, voice, rate)
   };
 }
 
-// Consumes the prefetch above if - and only if - it's actually for
-// the exact unit/text/voice/rate about to be spoken. A resumed unit
-// (mid-sentence after a pause, a speed change, a watchdog retry)
-// speaks less than the full unit text, which a prefetch (always
-// generated for the unit's *complete* text) can never match - in
-// that case this correctly falls through to a fresh, normal
-// generation instead of handing back audio for the wrong span of
-// text.
+// Hands over the next line's already-started pieces if - and only if -
+// they are for exactly the text, voice and speed about to be spoken.
 function consumeKokoroPrefetch(unit, speakText, voice, rate){
 
   if(
@@ -13854,28 +13919,18 @@ function consumeKokoroPrefetch(unit, speakText, voice, rate){
     kokoroPrefetch.unit === unit &&
     kokoroPrefetch.voice === voice &&
     kokoroPrefetch.rate === rate &&
-    speakText === unit.text
+    speakText === unit.text &&
+    !kokoroPrefetch.set.cancelled &&
+    !kokoroPrefetch.set.failed
   ){
-    const promise = kokoroPrefetch.promise;
+    const set = kokoroPrefetch.set;
     kokoroPrefetch = null;
-    return promise;
+    return set;
   }
 
   return null;
 }
 
-// A real <audio> element, not a raw AudioContext/AudioBufferSourceNode -
-// this is a deliberate trade against the previous version's approach.
-// AudioContext is faster to get sound out of (no encode/decode round
-// trip), but browsers - especially iOS Safari - are much less
-// reliable about keeping a bare AudioContext alive once the page is
-// backgrounded or the screen locks. A real <audio> element tied to
-// an active Media Session (already set up elsewhere in this file,
-// engine-agnostic) is the actual, proven mechanism every browser
-// exempts from background suspension - it's the same reason this
-// file's own keep-alive-audio trick uses an <audio> element and not
-// raw Web Audio. Background playback working correctly matters more
-// than shaving a few milliseconds off of each utterance's startup.
 function pcmToWavBlob(samples, sampleRate){
 
   const numChannels = 1;
@@ -14088,6 +14143,7 @@ function playKokoroPcm(data, sampleRate, onEnded, onFailure){
       return;
     }
     finished = true;
+    voiceLog("clip finished");
     onEnded();
   };
 
@@ -14120,6 +14176,7 @@ function playKokoroPcm(data, sampleRate, onEnded, onFailure){
     const way = order[attempt % order.length];
     const second = attempt >= order.length;
     attempt++;
+    voiceLog("playing the clip (" + (data.length / sampleRate).toFixed(1) + "s) with the " + way + " player");
 
     let moved = false;
 
@@ -14314,10 +14371,24 @@ function stopKokoroAudioQuietly(){
 // watchdog to "fix" by cancelling the work and starting it again.
 function whileKokoroWorking(token, promise){
 
+  const startedAt = Date.now();
+  let reported = false;
+
   const beat = () => {
-    if(token === reading.currentToken && reading.active && !reading.paused){
+
+    const waited = Date.now() - startedAt;
+
+    // Past this the work is not "slow", it is stuck: stop vouching for it
+    // so the normal stall handling can step in.
+    if(waited < 100000 && token === reading.currentToken && reading.active && !reading.paused){
       noteReadingProgress();
       reading.stallAllowanceMs = Math.max(reading.stallAllowanceMs || 0, 20000);
+    }
+
+    if(waited > 25000 && !reported && token === reading.currentToken){
+      reported = true;
+      voiceLog("still waiting after " + Math.round(waited / 1000) + "s");
+      showVoiceReport("The built-in voice is taking very long (live report)");
     }
   };
 
@@ -14336,6 +14407,8 @@ async function speakUnitWithKokoro(unit, generation){
   if(generation !== reading.generation || reading.paused || !reading.active){
     return;
   }
+
+  voiceLog("line " + (reading.blockIndex + 1) + " of " + reading.blocks.length + " (" + unit.text.length + " chars)");
 
   const token = ++utteranceToken;
   reading.currentToken = token;
@@ -14490,44 +14563,23 @@ async function speakUnitWithKokoro(unit, generation){
     // genuinely fresh request (first unit of a page, a resumed
     // mid-sentence position, a just-changed voice/speed) actually
     // waits on the worker here.
-    const prefetched = consumeKokoroPrefetch(unit, speakText, kokoroVoiceName, rate);
-    const { data, sampleRate } = (prefetched && await whileKokoroWorking(token, prefetched))
-      || await whileKokoroWorking(token, generateKokoroAudio(speakText, kokoroVoiceName, rate));
+    const jobSet = consumeKokoroPrefetch(unit, speakText, kokoroVoiceName, rate)
+      || startKokoroPieceJobs(speakText, kokoroVoiceName, rate);
 
-    if(token !== reading.currentToken){
-      return;
+    // Anything still being made for some other line is no longer wanted.
+    for(const other of kokoroJobSets){
+      if(other !== jobSet){
+        other.cancelled = true;
+      }
     }
 
-    const realTotalMs = Math.max(1, (data.length / sampleRate) * 1000);
-
-    // The actual point of Stage 2: Kokoro just rendered this
-    // utterance for real, so its total duration is exact, not
-    // estimated. The learned model still decides the *shape* -
-    // which words tend to run long, where a pause tends to land -
-    // but that shape gets rescaled to fit the now-known-exact total
-    // precisely, eliminating the single largest source of timing
-    // error (guessing the total) outright.
-    const rawDurations = wordMatches.map((match, i) => {
-      const wordChars = Math.max(1, match[0].length);
-      const base = activeTimingModel.msPerWord + activeTimingModel.msPerChar * wordChars;
-      const pause = sentenceEndFlags[i]
-        ? activeTimingModel.msPerSentenceEnd
-        : (minorPauseFlags[i] ? activeTimingModel.msPerMinorPause : 0);
-      return base + pause;
+    // As soon as this whole line is made, start on the next one.
+    jobSet.allDone.then(() => {
+      if(token === reading.currentToken && !jobSet.failed && !jobSet.cancelled){
+        prefetchNextKokoroUnit(unit);
+      }
     });
 
-    const rawTotal = rawDurations.reduce((sum, ms) => sum + ms, 0) || 1;
-    const scale = realTotalMs / rawTotal;
-    const wordDurationsMs = rawDurations.map(ms => ms * scale);
-
-    reading.stallAllowanceMs = Math.max(WATCHDOG_BASE_STALL_MS, realTotalMs * 1.5 + 3000);
-
-    // Shared by both playKokoroPcm's onFailure (a real playback
-    // rejection - most commonly autoplay policy) and the catch block
-    // below (a generation/loading failure) - either way, the right
-    // response is the same: stop immediately, hand off to the
-    // browser voice, and don't leave reading silently stuck cycling
-    // through retries that were never going to produce sound.
     function fallBackFromKokoro(error){
 
       cleanup();
@@ -14552,63 +14604,89 @@ async function speakUnitWithKokoro(unit, generation){
       }
     }
 
-    const source = playKokoroPcm(data, sampleRate, () => {
+    let wordCursor = 0;
 
-      cleanup();
+    for(let index = 0; index < jobSet.pieces.length; index++){
+
+      const result = await whileKokoroWorking(token, jobSet.jobs[index]);
 
       if(token !== reading.currentToken){
         return;
       }
 
-      // Unlike speechSynthesis's onend (see speakNow's own
-      // handleFinished), this doesn't need a visibility guard: this
-      // is a real <audio> element playing a known, finite,
-      // pre-rendered clip, not a live synthesis engine the OS might
-      // have silently killed mid-utterance. Its "ended" event means
-      // exactly what it says regardless of whether the tab is
-      // currently visible - which is the whole point of allowing
-      // Kokoro reading to continue in the background at all.
+      const firstWord = wordCursor;
+      const lastWord = index === jobSet.pieces.length - 1
+        ? wordMatches.length
+        : Math.min(wordMatches.length, firstWord + jobSet.wordCounts[index]);
+
+      wordCursor = lastWord;
+
+      const speechMs = Math.max(1, (result.speechSamples / result.sampleRate) * 1000);
+      voiceLog("playing part " + (index + 1) + "/" + jobSet.pieces.length + " (" + (speechMs / 1000).toFixed(1) + "s)");
+
+      const rawDurations = [];
+
+      for(let i = firstWord; i < lastWord; i++){
+        const wordChars = Math.max(1, wordMatches[i][0].length);
+        const base = activeTimingModel.msPerWord + activeTimingModel.msPerChar * wordChars;
+        const pause = sentenceEndFlags[i]
+          ? activeTimingModel.msPerSentenceEnd
+          : (minorPauseFlags[i] ? activeTimingModel.msPerMinorPause : 0);
+        rawDurations.push(base + pause);
+      }
+
+      const rawTotal = rawDurations.reduce((sum, ms) => sum + ms, 0) || 1;
+      const scale = speechMs / rawTotal;
+
+      reading.stallAllowanceMs = Math.max(WATCHDOG_BASE_STALL_MS, (result.data.length / result.sampleRate) * 1000 * 1.5 + 3000);
+
+      let elapsedMs = 0;
+
+      for(let i = firstWord; i < lastWord; i++){
+
+        const fireCharIndex = wordMatches[i].index;
+        const fireLength = wordMatches[i][0].length;
+        const fireDelay = elapsedMs;
+
+        wordTimeoutIds.push(setTimeout(() => {
+          if(token === reading.currentToken){
+            moveToWord(fireCharIndex, fireLength);
+          }
+        }, fireDelay));
+
+        elapsedMs += rawDurations[i - firstWord] * scale;
+      }
+
       noteReadingProgress();
 
-      reading.blockIndex++;
-      reading.segmentIndex = 0;
+      const outcome = await new Promise(resolve => {
+        playKokoroPcm(result.data, result.sampleRate, () => resolve("ended"), error => {
+          fallBackFromKokoro(error);
+          resolve("failed");
+        });
+      });
 
-      const nextUnit = reading.blocks[reading.blockIndex];
-      const gap = nextUnit ? computePauseAfterUnit(unit, nextUnit) : 0;
+      if(outcome !== "ended" || token !== reading.currentToken){
+        return;
+      }
 
-      reading.gapTimer = setTimeout(() => {
-        if(generation === reading.generation && reading.active && !reading.paused){
-          speakCurrentBlock();
-        }
-      }, gap);
-    }, fallBackFromKokoro);
-
-    void source;
-
-    // Start rendering the *next* unit now, in the background, while
-    // this one is already playing out loud - see
-    // prefetchNextKokoroUnit for why this is the real key to
-    // consecutive paragraphs feeling fast rather than gappy.
-    prefetchNextKokoroUnit(unit);
-
-    let elapsedMs = 0;
-
-    for(let i = 0; i < wordMatches.length; i++){
-
-      const fireCharIndex = wordMatches[i].index;
-      const fireLength = wordMatches[i][0].length;
-      const fireDelay = elapsedMs;
-
-      wordTimeoutIds.push(setTimeout(() => {
-        if(token === reading.currentToken){
-          moveToWord(fireCharIndex, fireLength);
-        }
-      }, fireDelay));
-
-      elapsedMs += wordDurationsMs[i];
+      noteReadingProgress();
     }
 
-    noteReadingProgress();
+    // The whole line has been read.
+    cleanup();
+
+    reading.blockIndex++;
+    reading.segmentIndex = 0;
+
+    const nextUnit = reading.blocks[reading.blockIndex];
+    const gap = nextUnit ? computePauseAfterUnit(unit, nextUnit) : 0;
+
+    reading.gapTimer = setTimeout(() => {
+      if(generation === reading.generation && reading.active && !reading.paused){
+        speakCurrentBlock();
+      }
+    }, gap);
 
   }catch(error){
     cleanup();
