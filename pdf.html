@@ -13573,7 +13573,10 @@ async function generateKittenChunk(text, voiceName, speed){
     const styleDim = voiceEntry.shape[1] || 256;
     const numRefs = voiceEntry.shape[0] || 1;
     const refId = Math.max(0, Math.min(text.length, numRefs - 1));
-    const style = voiceEntry.data.subarray(refId * styleDim, (refId + 1) * styleDim);
+    // A COPY, not a view: with the worker on, the engine takes ownership of
+    // (detaches) the memory it is given. A view would empty the voice data
+    // after the first sentence and every later one would fail.
+    const style = voiceEntry.data.slice(refId * styleDim, (refId + 1) * styleDim);
 
     const ort = window.ort;
 
