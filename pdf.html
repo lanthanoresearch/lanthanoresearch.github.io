@@ -7329,7 +7329,7 @@ function ownVoiceFailed(error){
   if(error && error.noVoicePack){
     showToast("Read Aloud's voice isn't in this version of the app. Install the newest app from the Install page.", 7000);
   }else if(kittenFromApp){
-    showToast("Read Aloud's built-in voice couldn't start (" + describeKokoroError(error) + "). Press Play to try again.", 6000);
+    showToast("Read Aloud's built-in voice couldn't start (" + describeKokoroError(error) + "). Press Play to try again.", 20000);
   }else{
     showToast("Read Aloud couldn't get its voice (" + describeKokoroError(error) + "). Check the internet connection, then press Play to try again.", 6000);
   }
@@ -7347,6 +7347,12 @@ function announceOwnVoiceLoading(){
 
   const say = () => {
     const percent = Math.round((kokoroLoadProgress || 0) * 100);
+    if(kittenFromApp){
+      showToast(percent > 0 && percent < 100
+        ? "Loading the built-in voice… " + percent + "%"
+        : "Starting the built-in voice… this takes a moment the first time", 4500);
+      return;
+    }
     showToast(percent > 0
       ? "Getting Read Aloud's voice… " + percent + "%"
       : "Getting a voice for Read Aloud (one time, about 24MB)…", 4500);
@@ -13082,7 +13088,7 @@ function loadKittenPhonemizer(){
 // needing anywhere near that long, hence the much shorter one.
 // Either way, "wait forever" is never one of the options.
 const KOKORO_LOAD_TIMEOUT_MS = 5 * 60 * 1000;
-const KOKORO_GENERATE_TIMEOUT_MS = 60 * 1000;
+const KOKORO_GENERATE_TIMEOUT_MS = 150 * 1000;
 
 function withTimeout(promise, timeoutMs, message){
   return new Promise((resolve, reject) => {
@@ -13105,7 +13111,8 @@ function withTimeout(promise, timeoutMs, message){
 function describeKokoroError(error){
   const raw = (error && error.message) ? String(error.message) : String(error);
   const oneLine = raw.split("\n")[0].trim();
-  return oneLine.length > 140 ? oneLine.slice(0, 140) + "…" : oneLine;
+  try{ window.lastReadAloudVoiceError = raw; }catch{}
+  return oneLine.length > 300 ? oneLine.slice(0, 300) + "…" : oneLine;
 }
 
 // Forces every session.run() call to execute strictly one at a time,
@@ -13160,12 +13167,35 @@ function runKittenInference(session, feeds){
 // to be configured.
 const KITTEN_CACHE_NAME = "kitten-tts-model-cache-v1";
 
+// A big file over a phone connection sometimes just fails once.
+async function fetchWithRetries(url){
+
+  let lastError = null;
+
+  for(let attempt = 0; attempt < 4; attempt++){
+
+    try{
+      const response = await fetch(url);
+      if(response.ok || response.status === 404){
+        return response;
+      }
+      lastError = new Error("HTTP " + response.status);
+    }catch(error){
+      lastError = error;
+    }
+
+    await new Promise(resolve => setTimeout(resolve, 700 * (attempt + 1)));
+  }
+
+  throw lastError || new Error("Download failed");
+}
+
 async function kittenCachedFetch(url){
 
   // The built-in files are already on the device: nothing to keep a
   // second copy of.
-  if(kittenFromApp && url.startsWith(location.origin)){
-    return fetch(url);
+  if(kittenFromApp && IN_INSTALLED_APP && url.startsWith(location.origin)){
+    return fetchWithRetries(url);
   }
 
   if(window.caches){
@@ -13183,7 +13213,7 @@ async function kittenCachedFetch(url){
     }
   }
 
-  const response = await fetch(url);
+  const response = await fetchWithRetries(url);
 
   if(response.ok && window.caches){
     try{
@@ -13338,6 +13368,61 @@ function loadKokoroTTS(){
 }
 
 // ---- Generation -----------------------------------------------------
+// The model was trained on speech where the commas, full stops and
+// question marks are still there - they are what makes it pause and
+// rise and fall. The phonemizer drops them, so the text is cut at the
+// punctuation, only the words are phonemized, and the punctuation is
+// put straight back between them.
+const KITTEN_PUNCTUATION_SPLIT = /(\s*[;:,.!?¡¿—…"«»\u201c\u201d(){}\[\]]+\s*)/g;
+
+async function phonemizeKeepingPunctuation(text, phonemize){
+
+  const parts = text.split(KITTEN_PUNCTUATION_SPLIT).filter(part => part !== "");
+  const out = [];
+
+  for(const part of parts){
+
+    if(/^\s*[;:,.!?¡¿—…"«»\u201c\u201d(){}\[\]]+\s*$/.test(part)){
+      // Brackets are only read as a little pause; the rest goes in as it is.
+      out.push(part.replace(/[(){}\[\]]+/g, ",").replace(/\s+/g, " ") + (/\s$/.test(part) || !/[;:,.!?¡¿—…(){}\[\]]/.test(part) ? "" : " "));
+      continue;
+    }
+
+    if(!/[\p{L}\p{N}]/u.test(part)){
+      continue;
+    }
+
+    const phonemized = await phonemize(part);
+    out.push(Array.isArray(phonemized) ? phonemized.join(" ") : String(phonemized));
+  }
+
+  return out.join("").replace(/\s+([;:,.!?…])/g, "$1").replace(/\s+/g, " ").trim();
+}
+
+// Spoken-form fixes for things a PDF is full of and the phonemizer
+// reads badly (the device voices already handle these).
+function prepareTextForKitten(text){
+
+  return String(text)
+    .normalize("NFKC")
+    .replace(/\u00ad/g, "")
+    .replace(/\be\.g\.,?/gi, "for example,")
+    .replace(/\bi\.e\.,?/gi, "that is,")
+    .replace(/\bet al\./gi, "et al")
+    .replace(/\bFigs?\.\s*(?=\d)/g, "Figure ")
+    .replace(/\bEqs?\.\s*(?=\d)/g, "Equation ")
+    .replace(/\bvs\.?(?=\s)/gi, "versus")
+    .replace(/\betc\./gi, "et cetera")
+    .replace(/\bDr\./g, "Doctor")
+    .replace(/\bMr\./g, "Mister")
+    .replace(/\bMrs\./g, "Missus")
+    .replace(/\bProf\./g, "Professor")
+    .replace(/&/g, " and ")
+    .replace(/https?:\/\/\S+/gi, " link ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 async function generateKittenChunk(text, voiceName, speed){
 
   return withTimeout((async () => {
@@ -13386,8 +13471,7 @@ async function generateKittenChunk(text, voiceName, speed){
 
     try{
       const { phonemize } = await loadKittenPhonemizer();
-      const phonemized = await phonemize(text);
-      phonemeText = Array.isArray(phonemized) ? phonemized.join(" ") : String(phonemized);
+      phonemeText = await phonemizeKeepingPunctuation(prepareTextForKitten(text), phonemize);
     }catch(error){
       console.warn("Read Aloud: Kitten TTS phonemizer failed to load - falling back to unphonemized text (pronunciation will suffer, but this keeps audio playing):", error);
     }
@@ -14138,6 +14222,28 @@ function stopKokoroAudioQuietly(){
 // function's real-vs-estimate reconciliation machinery, just its own
 // simpler, single up-front schedule anchored to the exact real
 // duration Kokoro actually rendered.
+// A phone can take a long while to render a paragraph. While the
+// model is genuinely working, that is progress - not a stall for the
+// watchdog to "fix" by cancelling the work and starting it again.
+function whileKokoroWorking(token, promise){
+
+  const beat = () => {
+    if(token === reading.currentToken && reading.active && !reading.paused){
+      noteReadingProgress();
+      reading.stallAllowanceMs = Math.max(reading.stallAllowanceMs || 0, 20000);
+    }
+  };
+
+  beat();
+
+  const timer = setInterval(beat, 3000);
+
+  const stop = () => clearInterval(timer);
+  promise.then(stop, stop);
+
+  return promise;
+}
+
 async function speakUnitWithKokoro(unit, generation){
 
   if(generation !== reading.generation || reading.paused || !reading.active){
@@ -14278,9 +14384,7 @@ async function speakUnitWithKokoro(unit, generation){
     // explanation at all.
     if(needsFreshLoad){
       if(kittenFromApp){
-        if(kokoroLoadState !== "loading"){
-          showToast("Loading the built-in voice…", 3000);
-        }
+        announceOwnVoiceLoading();
       }else if(nativeVoiceUnusable){
         announceOwnVoiceLoading();
       }else if(kokoroLoadState !== "loading"){
@@ -14288,7 +14392,7 @@ async function speakUnitWithKokoro(unit, generation){
       }
     }
 
-    await loadKokoroTTS();
+    await whileKokoroWorking(token, loadKokoroTTS());
 
     if(token !== reading.currentToken){
       return;
@@ -14300,8 +14404,8 @@ async function speakUnitWithKokoro(unit, generation){
     // mid-sentence position, a just-changed voice/speed) actually
     // waits on the worker here.
     const prefetched = consumeKokoroPrefetch(unit, speakText, kokoroVoiceName, rate);
-    const { data, sampleRate } = (prefetched && await prefetched)
-      || await generateKokoroAudio(speakText, kokoroVoiceName, rate);
+    const { data, sampleRate } = (prefetched && await whileKokoroWorking(token, prefetched))
+      || await whileKokoroWorking(token, generateKokoroAudio(speakText, kokoroVoiceName, rate));
 
     if(token !== reading.currentToken){
       return;
@@ -14352,7 +14456,7 @@ async function speakUnitWithKokoro(unit, generation){
       neuralVoiceEnabled = false;
       kokoroPrefetch = null;
       syncNeuralVoiceToggleUI();
-      showToast(`Neural voice error: ${describeKokoroError(error)}`);
+      showToast(`Built-in voice problem: ${describeKokoroError(error)}`, 20000);
 
       if(token === reading.currentToken){
         speakCurrentBlock();
@@ -14428,7 +14532,7 @@ async function speakUnitWithKokoro(unit, generation){
     neuralVoiceEnabled = false;
     kokoroPrefetch = null;
     syncNeuralVoiceToggleUI();
-    showToast(`Neural voice error: ${describeKokoroError(error)}`);
+    showToast(`Built-in voice problem: ${describeKokoroError(error)}`, 20000);
     if(token === reading.currentToken){
       speakCurrentBlock();
     }
