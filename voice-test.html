@@ -17,6 +17,9 @@
 <h1>Read Aloud voice check</h1>
 <p>Tests every step of the built-in voice on this site and shows which one fails. Tap the button, wait until it says "Done", then send a screenshot.</p>
 <button id="go">Run the check</button>
+<p style="margin-top:18px">Language voices: pick one, tap the button, wait for "Done" (the first time it downloads the voice), then send a screenshot. It plays a short sample at the end.</p>
+<select id="lang" style="background:#141823;color:#e6e8ee;border:1px solid #2a3042;border-radius:8px;padding:9px;font-size:15px"></select>
+<button id="golang">Check this language voice</button>
 <pre id="out"></pre>
 <script>
 const out = document.getElementById("out");
@@ -195,6 +198,155 @@ document.getElementById("go").onclick = async () => {
   }
   log("dim", "Done");
 };
+
+const LANGS = [
+  ["es","Spanish","es_ES","Hola, ¿cómo estás? Esta es una prueba de la voz en español."],
+  ["fr","French","fr_FR","Bonjour, comment allez-vous ? Ceci est un test de la voix française."],
+  ["de","German","de_DE","Guten Tag, wie geht es dir? Das ist ein Test der deutschen Stimme."],
+  ["it","Italian","it_IT","Buongiorno, come stai? Questa è una prova della voce italiana."],
+  ["pt","Portuguese","pt_BR","Olá, tudo bem? Este é um teste da voz em português."],
+  ["zh","Chinese","zh_CN","你好，今天天气很好。这是中文语音的测试。"],
+  ["ru","Russian","ru_RU","Привет, как дела? Это проверка русского голоса."],
+  ["el","Greek","el_GR","Καλημέρα, τι κάνεις; Αυτή είναι μια δοκιμή της ελληνικής φωνής."],
+  ["he","Hebrew","he_IL","שלום, מה שלומך? זו בדיקה של הקול העברי."],
+  ["ar","Arabic","ar_JO","مرحبا، كيف حالك؟ هذا اختبار للصوت العربي."],
+  ["hi","Hindi","hi_IN","नमस्ते, आप कैसे हैं? यह हिंदी आवाज़ का परीक्षण है।"],
+  ["uk","Ukrainian","uk_UA","Привіт, як справи? Це перевірка українського голосу."],
+  ["pl","Polish","pl_PL","Dzień dobry, jak się masz? To jest test polskiego głosu."],
+  ["nl","Dutch","nl_NL","Goedendag, hoe gaat het? Dit is een test van de Nederlandse stem."],
+  ["tr","Turkish","tr_TR","Merhaba, nasılsın? Bu Türkçe sesin bir testidir."]
+];
+const sel = document.getElementById("lang");
+for(const l of LANGS){ const o = document.createElement("option"); o.value = l[0]; o.textContent = l[1]; sel.appendChild(o); }
+
+const HFBASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/";
+const RANK = { x_low: 0, low: 1, medium: 2, high: 3 };
+
+document.getElementById("golang").onclick = async () => {
+  lines.length = 0; out.textContent = "";
+  const L = LANGS.find(l => l[0] === sel.value);
+  log("dim", location.href);
+  log("dim", navigator.userAgent);
+  log("dim", "language: " + L[1]);
+
+  let index = null, chosen = null, config = null, bytes = null, session = null, ph = null;
+
+  const a = await step("L1. list of language voices", async () => {
+    const r = await fetch(HFBASE + "voices.json");
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    index = await r.json();
+    return Object.keys(index).length + " voices";
+  });
+  if(!a.ok) return log("dim", "Done");
+
+  const b = await step("L2. choose the voice", async () => {
+    const found = [];
+    for(const key of Object.keys(index)){
+      const parts = key.split("-");
+      if(parts[0].split("_")[0] !== L[0]) continue;
+      const files = (index[key] || {}).files || {};
+      const modelPath = Object.keys(files).find(f => f.endsWith(".onnx"));
+      const configPath = Object.keys(files).find(f => f.endsWith(".onnx.json"));
+      if(!modelPath) continue;
+      found.push({ key, region: parts[0], quality: parts[parts.length - 1], size: files[modelPath].size_bytes || 0, modelPath, configPath });
+    }
+    if(!found.length) throw new Error("none found");
+    found.sort((x, y) => (Number(y.region === L[2]) - Number(x.region === L[2])) || ((RANK[x.quality] ?? 9) - (RANK[y.quality] ?? 9)) || (x.size - y.size));
+    chosen = found[0];
+    return chosen.key + " (" + (chosen.size / 1048576).toFixed(0) + " MB) of " + found.length + " available: " + found.map(f => f.key).join(", ").slice(0, 160);
+  });
+  if(!b.ok) return log("dim", "Done");
+
+  const c = await step("L3. voice settings", async () => {
+    const r = await fetch(HFBASE + chosen.configPath);
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    config = await r.json();
+    return "rate " + (config.audio && config.audio.sample_rate) + ", espeak " + (config.espeak && config.espeak.voice) + ", type " + config.phoneme_type + ", speakers " + config.num_speakers + ", symbols " + Object.keys(config.phoneme_id_map).length;
+  });
+  if(!c.ok) return log("dim", "Done");
+
+  const d = await step("L4. download the voice", async () => {
+    const r = await fetch(HFBASE + chosen.modelPath);
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    bytes = new Uint8Array(await r.arrayBuffer());
+    return (bytes.length / 1048576).toFixed(1) + " MB";
+  }, 300000);
+  if(!d.ok) return log("dim", "Done");
+
+  let pack = null;
+  await step("L5. engine files", async () => {
+    pack = await (await fetch(abs("voice/voice-pack.json"), { cache: "no-store" })).json();
+    if(!window.ort){
+      await new Promise((resolve, reject) => { const sc = document.createElement("script"); sc.src = abs(pack.ort); sc.onload = resolve; sc.onerror = () => reject(new Error("would not load")); document.head.appendChild(sc); });
+    }
+    phmod = await import(abs(pack.phonemizer));
+    return "ready";
+  });
+  if(!window.ort || !phmod) return log("dim", "Done");
+
+  const e = await step("L6. phonemize the sample", async () => {
+    const r = await phmod.phonemize(L[3], config.espeak.voice);
+    ph = (Array.isArray(r) ? r : [String(r)]).join(" ");
+    return ph.slice(0, 120);
+  });
+  if(!e.ok) return log("dim", "Done");
+
+  const map = config.phoneme_id_map;
+  const ids = [...(map["^"] || [1])];
+  let unknown = new Set();
+  for(const ch of ph.normalize("NFD")){
+    const m = map[ch];
+    if(m){ ids.push(...m, ...(map["_"] || [0])); } else if(ch !== " " || !map[" "]) unknown.add(ch);
+    if(ch === " " && map[" "]){ ids.push(...map[" "], ...(map["_"] || [0])); }
+  }
+  ids.push(...(map["$"] || [2]));
+  log("dim", "symbols: " + ids.length + (unknown.size ? ", not in the voice: " + Array.from(unknown).join(" ") : ", all known"));
+
+  const ort = window.ort;
+  ort.env.wasm.wasmPaths = abs(pack.ortBase || "voice/ort/");
+  ort.env.wasm.proxy = true;
+  const f = await step("L7. start the voice", async () => {
+    session = await ort.InferenceSession.create(bytes.buffer, { executionProviders: ["wasm"] });
+    return "inputs: " + session.inputNames.join(", ");
+  }, 300000);
+  if(!f.ok) return log("dim", "Done");
+
+  let audio = null;
+  for(let round = 1; round <= 2; round++){
+    await step("L8." + round + " make the sound", async () => {
+      const feeds = {
+        input: new ort.Tensor("int64", BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
+        input_lengths: new ort.Tensor("int64", BigInt64Array.from([BigInt(ids.length)]), [1]),
+        scales: new ort.Tensor("float32", Float32Array.from([(config.inference || {}).noise_scale ?? 0.667, (config.inference || {}).length_scale ?? 1, (config.inference || {}).noise_w ?? 0.8]), [3])
+      };
+      if(session.inputNames.includes("sid")) feeds.sid = new ort.Tensor("int64", BigInt64Array.from([BigInt(0)]), [1]);
+      const t0 = performance.now();
+      const res = await session.run(feeds);
+      const took = (performance.now() - t0) / 1000;
+      audio = Float32Array.from((res.output || Object.values(res)[0]).data);
+      const rate = config.audio.sample_rate;
+      const seconds = audio.length / rate;
+      let peak = 0; for(const x of audio) peak = Math.max(peak, Math.abs(x));
+      return seconds.toFixed(1) + " s of speech in " + took.toFixed(1) + " s (" + (seconds / took).toFixed(2) + "x real time), peak " + peak.toFixed(2);
+    }, 180000);
+  }
+
+  if(audio){
+    const rate = config.audio.sample_rate;
+    let peak = 0; for(const x of audio) peak = Math.max(peak, Math.abs(x));
+    const gain = peak > 0 ? 0.8 / peak : 1;
+    const buf = new ArrayBuffer(44 + audio.length * 2), v = new DataView(buf);
+    const w = (o, t) => { for(let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+    w(0, "RIFF"); v.setUint32(4, 36 + audio.length * 2, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, audio.length * 2, true);
+    for(let i = 0; i < audio.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, audio[i] * gain)) * 32767, true);
+    const el = new Audio(URL.createObjectURL(new Blob([buf], { type: "audio/wav" })));
+    await step("L9. play the sample", async () => { await el.play(); return "playing now"; });
+  }
+  try{ await session.release(); }catch{}
+  log("dim", "Done");
+};
+let phmod = null;
 </script>
 </body>
 </html>

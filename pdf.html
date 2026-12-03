@@ -7245,6 +7245,26 @@ let kittenFromApp = false;
 let builtInVoiceNames = [];
 let builtInWanted = false;      // the saved choice was a built-in voice
 
+// Voices for other languages (downloaded the first time they are used,
+// then kept on the device). "region" is the preferred regional variant.
+const PIPER_LANGUAGES = [
+  { code: "es", name: "Spanish", region: "es_ES" },
+  { code: "fr", name: "French", region: "fr_FR" },
+  { code: "de", name: "German", region: "de_DE" },
+  { code: "it", name: "Italian", region: "it_IT" },
+  { code: "pt", name: "Portuguese", region: "pt_BR" },
+  { code: "zh", name: "Chinese", region: "zh_CN" },
+  { code: "ru", name: "Russian", region: "ru_RU" },
+  { code: "el", name: "Greek", region: "el_GR" },
+  { code: "he", name: "Hebrew", region: "he_IL" },
+  { code: "ar", name: "Arabic", region: "ar_JO" },
+  { code: "hi", name: "Hindi", region: "hi_IN" },
+  { code: "uk", name: "Ukrainian", region: "uk_UA" },
+  { code: "pl", name: "Polish", region: "pl_PL" },
+  { code: "nl", name: "Dutch", region: "nl_NL" },
+  { code: "tr", name: "Turkish", region: "tr_TR" }
+];
+
 // A short diary of what the built-in voice is doing. When something
 // goes wrong it is shown on screen so it can be read (or photographed)
 // instead of guessed at.
@@ -9969,7 +9989,18 @@ function buildVoiceList(){
     heading.textContent = "Built-in voices (work offline)";
     readAloudVoiceList.appendChild(heading);
 
+    let languageHeadingShown = false;
+
     for(const builtIn of builtInVoices()){
+
+      if(builtIn.group === "lang" && !languageHeadingShown){
+        languageHeadingShown = true;
+        const languageHeading = document.createElement("div");
+        languageHeading.className = "readAloudVoiceGroupHeading";
+        languageHeading.textContent = "Other languages (downloads once, then works offline)";
+        readAloudVoiceList.appendChild(languageHeading);
+      }
+
       readAloudVoiceList.appendChild(readAloudOptionRow({
         label: builtIn.label,
         active: neuralVoiceEnabled && builtIn.id === kokoroVoiceName,
@@ -12798,15 +12829,56 @@ let KITTEN_VOICES_FILE_URL = `https://huggingface.co/${KITTEN_MODEL_ID}/resolve/
 function builtInVoices(){
 
   const names = builtInVoiceNames.length ? builtInVoiceNames : KITTEN_VOICES.map(v => v.id);
-  const pick = (suffix, wanted) => {
-    if(names.includes(wanted)) return wanted;
-    return names.find(n => n.endsWith(suffix)) || wanted;
-  };
 
-  return [
-    { id: pick("-f", "expr-voice-5-f"), label: "Built-in voice · Female", short: "Built-in · Female" },
-    { id: pick("-m", "expr-voice-5-m"), label: "Built-in voice · Male", short: "Built-in · Male" }
+  // Friendly names for the eight voices the model comes with. The first two
+  // stay the defaults (one female, one male).
+  const known = [
+    { id: "expr-voice-5-f", name: "Kiki", gender: "female" },
+    { id: "expr-voice-5-m", name: "Leo", gender: "male" },
+    { id: "expr-voice-2-f", name: "Bella", gender: "female" },
+    { id: "expr-voice-2-m", name: "Jasper", gender: "male" },
+    { id: "expr-voice-3-f", name: "Luna", gender: "female" },
+    { id: "expr-voice-3-m", name: "Bruno", gender: "male" },
+    { id: "expr-voice-4-f", name: "Rosie", gender: "female" },
+    { id: "expr-voice-4-m", name: "Hugo", gender: "male" }
   ];
+
+  const list = [];
+
+  for(const voice of known){
+    if(names.includes(voice.id)){
+      list.push({
+        id: voice.id,
+        label: "Built-in · " + voice.name + " (" + voice.gender + ")",
+        short: "Built-in · " + voice.name
+      });
+    }
+  }
+
+  // Any other voice in the file (a changed voice file) is still offered.
+  for(const id of names){
+    if(!list.some(v => v.id === id)){
+      const female = id.endsWith("-f");
+      list.push({ id, label: "Built-in · " + id + (female ? " (female)" : " (male)"), short: "Built-in · " + id });
+    }
+  }
+
+  // Voices for other languages (only offered where the built-in engine is).
+  if(kittenFromApp){
+    for(const language of PIPER_LANGUAGES){
+      list.push({ id: "piper:" + language.code, label: language.name, short: language.name, group: "lang" });
+    }
+  }
+
+  // Never empty: fall back to the two standard ids.
+  if(!list.length){
+    list.push(
+      { id: "expr-voice-5-f", label: "Built-in · Kiki (female)", short: "Built-in · Kiki" },
+      { id: "expr-voice-5-m", label: "Built-in · Leo (male)", short: "Built-in · Leo" }
+    );
+  }
+
+  return list;
 }
 
 function isBuiltInVoiceId(id){
@@ -12845,7 +12917,15 @@ function chooseBuiltInVoice(id){
   saveReadAloudPrefs();
   updateReadAloudVoiceValueLabel();
   try{ syncNeuralVoiceToggleUI(); }catch{}
-  void loadKokoroTTS().catch(() => {});
+  if(String(id).startsWith("piper:")){
+    const language = PIPER_LANGUAGES.find(l => l.code === String(id).slice(6));
+    if(language){
+      showToast("Getting the " + language.name + " voice (first time only)…", 5000);
+      void ensurePiperVoice(language.code).catch(() => {});
+    }
+  }else{
+    void loadKokoroTTS().catch(() => {});
+  }
   restartCurrentUtterance();
   closeReadAloudVoicePopup();
 }
@@ -13839,28 +13919,801 @@ const KITTEN_CHUNK_TARGET = 170;
 const KITTEN_CHUNK_MAX = 240;
 const KITTEN_CHUNK_MIN = 28;
 
-function splitTextForKitten(text){
+// The model itself is only asked to speak a little faster than normal; it
+// turns into mush beyond that. Anything faster is done by playing the clear
+// clip faster with the pitch kept (so words stay recognisable).
+const KITTEN_MODEL_MAX_SPEED = 1.1;
+
+
+// ---- Other scripts and languages -------------------------------------
+// The English voice cannot say Greek, Hebrew, Cyrillic and so on - those
+// letters used to be dropped. Now:
+//  * a few foreign words inside a line are spelled out in English letters
+//    ("λόγος" -> "logos"), instantly and offline;
+//  * a line that is mostly in another language is read by that language's
+//    own voice (downloaded the first time, then kept);
+//  * picking a language voice reads everything in that language.
+
+const SCRIPT_TESTS = [
+  ["he", /[֐-׿יִ-ﭏ]/],
+  ["el", /[Ͱ-Ͽἀ-῿]/],
+  ["ru", /[Ѐ-ԯ]/],
+  ["ar", /[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/],
+  ["hi", /[ऀ-ॿ]/],
+  ["zh", /[㐀-䶿一-鿿豈-﫿]/]
+];
+
+function scriptLanguageOf(word){
+  const text = String(word);
+  if(!/[^\u0000-ɏ -⯿]/.test(text)){
+    return null;
+  }
+  for(const [code, test] of SCRIPT_TESTS){
+    if(test.test(text)){
+      return code;
+    }
+  }
+  return null;
+}
+
+// "α", "Δ" and friends are math symbols: they are named, never read as Greek.
+function isGreekSymbolWord(word){
+  const letters = String(word).match(/[Ͱ-Ͽἀ-῿]/g);
+  return !letters || letters.length <= 1;
+}
+
+const GREEK_NAMES = { "α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "epsilon", "ζ": "zeta", "η": "eta", "θ": "theta", "ι": "iota", "κ": "kappa", "λ": "lambda", "μ": "mu", "ν": "nu", "ξ": "xi", "ο": "omicron", "π": "pi", "ρ": "rho", "σ": "sigma", "ς": "sigma", "τ": "tau", "υ": "upsilon", "φ": "phi", "χ": "chi", "ψ": "psi", "ω": "omega" };
+const GREEK_SOUNDS = { "α": "a", "β": "b", "γ": "g", "δ": "d", "ε": "e", "ζ": "z", "η": "e", "θ": "th", "ι": "i", "κ": "k", "λ": "l", "μ": "m", "ν": "n", "ξ": "x", "ο": "o", "π": "p", "ρ": "r", "σ": "s", "ς": "s", "τ": "t", "υ": "u", "φ": "f", "χ": "ch", "ψ": "ps", "ω": "o" };
+
+function transliterateGreekRun(run, asNames){
+
+  const plain = run.normalize("NFD").replace(/[\u0300-\u036F\u0342\u0345]/g, "");
+  const chars = Array.from(plain);
+  const out = [];
+
+  for(let i = 0; i < chars.length; i++){
+
+    const original = chars[i];
+    const lower = original.toLowerCase();
+    const upper = original !== lower;
+    const next = (chars[i + 1] || "").toLowerCase();
+
+    if(asNames){
+      const name = GREEK_NAMES[lower];
+      out.push(name ? (upper ? name[0].toUpperCase() + name.slice(1) : name) : original);
+      continue;
+    }
+
+    let sound = GREEK_SOUNDS[lower];
+
+    if(sound === undefined){
+      out.push(original);
+      continue;
+    }
+
+    // gamma before another throat sound is "ng" (aggelos -> angelos).
+    if(lower === "\u03b3" && (next === "\u03b3" || next === "\u03ba" || next === "\u03be" || next === "\u03c7")){
+      sound = "n";
+    }
+
+    out.push(upper && sound ? sound[0].toUpperCase() + sound.slice(1) : sound);
+  }
+
+  return out.join(asNames ? "-" : "");
+}
+
+function transliterateGreek(word){
+
+  const text = String(word);
+  const letters = text.match(/[\u0370-\u03FF\u1F00-\u1FFF]/g) || [];
+  const asNames = /[A-Za-z0-9]/.test(text) || letters.length <= 1;
+
+  return text.replace(/[\u0370-\u03FF\u1F00-\u1FFF]+/g, (run, offset) => {
+    let spoken = transliterateGreekRun(run, asNames);
+    if(asNames){
+      if(/[A-Za-z]/.test(text[offset - 1] || "")){ spoken = "-" + spoken; }
+      if(/[A-Za-z]/.test(text[offset + run.length] || "")){ spoken = spoken + "-"; }
+    }
+    return spoken;
+  }).replace(/-{2,}/g, "-");
+}
+
+const HEBREW_LETTERS = { "א": "", "ב": "b", "ג": "g", "ד": "d", "ה": "h", "ו": "v", "ז": "z", "ח": "ch", "ט": "t", "י": "y", "כ": "k", "ך": "ch", "ל": "l", "מ": "m", "ם": "m", "נ": "n", "ן": "n", "ס": "s", "ע": "", "פ": "p", "ף": "f", "צ": "ts", "ץ": "ts", "ק": "k", "ר": "r", "ש": "sh", "ת": "t" };
+const HEBREW_VOWELS = { "ַ": "a", "ָ": "a", "ֲ": "a", "ֳ": "o", "ֱ": "e", "ֶ": "e", "ֵ": "e", "ִ": "i", "ֹ": "o", "ֺ": "o", "ֻ": "u", "ׇ": "o" };
+
+function transliterateHebrewRun(run){
+
+  const text = run.normalize("NFD");
+  const pointed = /[ְ-ׇֻ]/.test(text);
+  const clusters = [];
+
+  for(const ch of text){
+    if(/[א-ת]/.test(ch)){
+      clusters.push({ letter: ch, marks: [] });
+    }else if(/[ְ-ׇ]/.test(ch) && clusters.length){
+      clusters[clusters.length - 1].marks.push(ch);
+    }else if(ch === "־"){
+      clusters.push({ literal: "-" });
+    }else if(ch === "׃"){
+      clusters.push({ literal: "." });
+    }
+  }
+
+  let out = "";
+  let lastVowel = "";
+
+  clusters.forEach((cluster, index) => {
+
+    if(cluster.literal){
+      out += cluster.literal;
+      lastVowel = "";
+      return;
+    }
+
+    const letter = cluster.letter;
+    const marks = cluster.marks;
+    const last = index === clusters.length - 1;
+    const dagesh = marks.includes("ּ");
+    let consonant = HEBREW_LETTERS[letter];
+    let vowel = "";
+
+    for(const mark of marks){
+      if(HEBREW_VOWELS[mark]){
+        vowel = HEBREW_VOWELS[mark];
+      }
+    }
+
+    if(letter === "ש"){
+      consonant = marks.includes("ׂ") ? "s" : "sh";
+    }
+
+    if(pointed){
+      if(!dagesh && letter === "ב"){ consonant = "v"; }
+      if(!dagesh && letter === "כ"){ consonant = "ch"; }
+      if(!dagesh && letter === "פ"){ consonant = "f"; }
+    }
+
+    if(letter === "ו"){
+      if(marks.includes("ֹ")){ out += "o"; lastVowel = "o"; return; }
+      if(dagesh && !vowel){ out += "u"; lastVowel = "u"; return; }
+      if(!pointed && index > 0){ out += "o"; lastVowel = "o"; return; }
+    }
+
+    if(letter === "י" && !vowel && ((pointed && (lastVowel === "i" || lastVowel === "e")) || (!pointed && index > 0 && !last))){
+      if(!pointed){ out += "i"; lastVowel = "i"; }
+      return;
+    }
+
+    if(letter === "ה" && last && pointed && !vowel){
+      return;
+    }
+
+    out += consonant;
+    lastVowel = "";
+
+    if(vowel){
+      out += vowel;
+      lastVowel = vowel;
+    }else if(!pointed && !last && consonant){
+      // No vowel marks: a plain "e" between letters keeps it speakable,
+      // except where the next letter (yod or vav) is itself a vowel.
+      const following = clusters[index + 1];
+      if(!following || !following.letter || (following.letter !== "י" && following.letter !== "ו")){
+        out += "e";
+        lastVowel = "e";
+      }
+    }
+  });
+
+  return out;
+}
+
+function transliterateHebrew(word){
+  return String(word).replace(/[֐-׿יִ-ﭏ]+/g, run => transliterateHebrewRun(run));
+}
+
+const CYRILLIC_MAP = { "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo", "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch", "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya", "і": "i", "ї": "yi", "є": "ye", "ґ": "g" };
+
+function transliterateCyrillic(word){
+  return String(word).replace(/[Ѐ-ԯ]+/g, run => Array.from(run).map(ch => {
+    const lower = ch.toLowerCase();
+    const sound = CYRILLIC_MAP[lower];
+    if(sound === undefined){ return ch; }
+    return ch !== lower && sound ? sound[0].toUpperCase() + sound.slice(1) : sound;
+  }).join(""));
+}
+
+const TRANSLITERATORS = { el: transliterateGreek, he: transliterateHebrew, ru: transliterateCyrillic };
+
+// ---- Guessing a Latin-script language ---------------------------------
+const LATIN_STOPWORDS = {
+  es: "que los las una por con para del como más pero sus este esta también está son muy sobre entre cuando desde porque hay donde nos".split(" "),
+  fr: "les des une est que qui dans pour pas sur avec sont cette nous vous mais aux du être comme leur ses très aussi".split(" "),
+  de: "der die das und ist nicht ein eine mit von zu den dem auf für auch sich dass wird sind aber oder nach bei aus noch nur über wenn".split(" "),
+  it: "che non sono del della dei delle nel nella più come anche questo questa gli per una".split(" "),
+  pt: "não você uma são também muito está para com isso pelo pela ele ela mais mas foi seu sua até já tem têm".split(" "),
+  en: "the and of to in is that for it with as was on are this by be have from or at not but they his her which you were their has had an".split(" ")
+};
+
+function guessLatinLanguage(words){
+
+  if(words.length < 6){
+    return null;
+  }
+
+  const scores = {};
+
+  for(const code of Object.keys(LATIN_STOPWORDS)){
+    scores[code] = 0;
+  }
+
+  for(const word of words){
+    const plain = String(word).toLowerCase().replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "");
+    for(const code of Object.keys(LATIN_STOPWORDS)){
+      if(LATIN_STOPWORDS[code].includes(plain)){
+        scores[code]++;
+      }
+    }
+  }
+
+  let best = null;
+
+  for(const code of ["es", "fr", "de", "it", "pt"]){
+    if(!best || scores[code] > scores[best]){
+      best = code;
+    }
+  }
+
+  if(best && scores[best] >= 4 && scores[best] >= 2 * scores.en + 1){
+    return best;
+  }
+
+  return null;
+}
+
+// ---- Which language voices are already on this device -----------------
+const PIPER_READY_KEY = "readAloudLanguageVoicesReady";
+const hintedLanguages = new Set();
+
+function piperReadyList(){
+  try{
+    const parsed = JSON.parse(window.localStorage.getItem(PIPER_READY_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  }catch{
+    return [];
+  }
+}
+
+function piperIsReady(code){
+  return piperReadyList().includes(code);
+}
+
+function markPiperReady(code){
+  try{
+    const list = piperReadyList();
+    if(!list.includes(code)){
+      list.push(code);
+      window.localStorage.setItem(PIPER_READY_KEY, JSON.stringify(list));
+    }
+  }catch{}
+}
+
+function piperLanguageName(code){
+  const language = PIPER_LANGUAGES.find(l => l.code === code);
+  return language ? language.name : code;
+}
+
+// ---- The language voices (Piper models) ------------------------------
+const PIPER_INDEX_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/voices.json";
+const PIPER_FILES_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/";
+const PIPER_QUALITY_RANK = { x_low: 0, low: 1, medium: 2, high: 3 };
+
+let piperIndexPromise = null;
+const piperVoices = new Map();
+const piperLoaded = new Set();
+
+function loadPiperIndex(){
+
+  if(!piperIndexPromise){
+    piperIndexPromise = (async () => {
+      const response = await kittenCachedFetch(PIPER_INDEX_URL);
+      if(!response.ok){
+        throw new Error("Could not get the list of language voices (" + response.status + ").");
+      }
+      return response.json();
+    })();
+    piperIndexPromise.catch(() => { piperIndexPromise = null; });
+  }
+
+  return piperIndexPromise;
+}
+
+// The smallest, quickest voice of the language's main region.
+function pickPiperVoice(index, language){
+
+  const entries = [];
+
+  for(const key of Object.keys(index || {})){
+
+    const parts = key.split("-");
+    const region = parts[0];
+
+    if(region.split("_")[0] !== language.code){
+      continue;
+    }
+
+    const quality = parts[parts.length - 1];
+    const entry = index[key] || {};
+    const files = entry.files || {};
+    let modelPath = Object.keys(files).find(f => f.endsWith(".onnx"));
+    let configPath = Object.keys(files).find(f => f.endsWith(".onnx.json"));
+
+    if(!modelPath){
+      const base = region.split("_")[0] + "/" + region + "/" + parts.slice(1, -1).join("-") + "/" + quality + "/" + key;
+      modelPath = base + ".onnx";
+      configPath = base + ".onnx.json";
+    }
+
+    entries.push({
+      key,
+      region,
+      quality,
+      size: (files[modelPath] && files[modelPath].size_bytes) || 0,
+      modelPath,
+      configPath: configPath || modelPath + ".json"
+    });
+  }
+
+  if(!entries.length){
+    throw new Error("There is no " + language.name + " voice available.");
+  }
+
+  entries.sort((a, b) =>
+    (Number(b.region === language.region) - Number(a.region === language.region)) ||
+    ((PIPER_QUALITY_RANK[a.quality] ?? 9) - (PIPER_QUALITY_RANK[b.quality] ?? 9)) ||
+    (a.size - b.size)
+  );
+
+  return entries[0];
+}
+
+async function downloadPiperFile(url, label, showProgress){
+
+  const response = await kittenCachedFetch(url);
+
+  if(!response.ok){
+    throw new Error("Could not download the " + label + " (" + response.status + ").");
+  }
+
+  if(!showProgress || !response.body){
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  const total = Number(response.headers.get("content-length")) || 0;
+  const reader = response.body.getReader();
+  const chunks = [];
+  let loaded = 0;
+  let lastShown = 0;
+
+  while(true){
+
+    const { done, value } = await reader.read();
+
+    if(done){
+      break;
+    }
+
+    chunks.push(value);
+    loaded += value.length;
+
+    if(Date.now() - lastShown > 1500){
+      lastShown = Date.now();
+      showToast(label + ": " + (total ? Math.round(loaded / total * 100) + "%" : (loaded / 1048576).toFixed(0) + " MB"), 3000);
+      if(reading.active && !reading.paused){
+        noteReadingProgress();
+      }
+    }
+  }
+
+  const bytes = new Uint8Array(loaded);
+  let position = 0;
+
+  for(const chunk of chunks){
+    bytes.set(chunk, position);
+    position += chunk.length;
+  }
+
+  return bytes;
+}
+
+function ensurePiperVoice(code){
+
+  let promise = piperVoices.get(code);
+
+  if(!promise){
+    promise = withTimeout(loadPiperVoice(code), 10 * 60 * 1000, "The " + piperLanguageName(code) + " voice took too long to get ready.");
+    piperVoices.set(code, promise);
+    promise.catch(() => {
+      if(piperVoices.get(code) === promise){
+        piperVoices.delete(code);
+      }
+    });
+  }
+
+  return promise;
+}
+
+async function loadPiperVoice(code){
+
+  const language = PIPER_LANGUAGES.find(l => l.code === code);
+
+  if(!language){
+    throw new Error("There is no voice for that language.");
+  }
+
+  await kittenPackReady;
+
+  voiceLog("language voice (" + language.name + "): finding it");
+  const index = await loadPiperIndex();
+  const chosen = pickPiperVoice(index, language);
+  voiceLog("language voice: " + chosen.key + (chosen.size ? " (" + (chosen.size / 1048576).toFixed(0) + " MB)" : ""));
+
+  const configResponse = await kittenCachedFetch(PIPER_FILES_BASE + chosen.configPath);
+
+  if(!configResponse.ok){
+    throw new Error("Could not get the " + language.name + " voice settings (" + configResponse.status + ").");
+  }
+
+  const config = await configResponse.json();
+
+  if(!config || !config.phoneme_id_map){
+    throw new Error("The " + language.name + " voice settings were not understood.");
+  }
+
+  const label = language.name + " voice";
+  const modelBytes = await downloadPiperFile(PIPER_FILES_BASE + chosen.modelPath, label, true);
+  voiceLog("language voice downloaded: " + (modelBytes.length / 1048576).toFixed(1) + " MB");
+
+  const ort = await loadKittenOrtScript();
+  ort.env.wasm.wasmPaths = KITTEN_ONNX_WASM_BASE;
+  ort.env.wasm.proxy = true;
+
+  showToast("Starting the " + language.name + " voice…", 8000);
+  voiceLog("language voice: starting the model");
+
+  const session = await ort.InferenceSession.create(modelBytes.buffer, { executionProviders: ["wasm"] });
+
+  voiceLog("language voice ready");
+
+  const inference = config.inference || {};
+  const voice = {
+    code,
+    key: chosen.key,
+    session,
+    idMap: config.phoneme_id_map,
+    sampleRate: (config.audio && config.audio.sample_rate) || 22050,
+    espeak: (config.espeak && config.espeak.voice) || code,
+    textMode: config.phoneme_type === "text",
+    noiseScale: inference.noise_scale ?? 0.667,
+    lengthScale: inference.length_scale ?? 1,
+    noiseW: inference.noise_w ?? 0.8
+  };
+
+  markPiperReady(code);
+  piperLoaded.add(code);
+
+  // Keep at most two language voices in memory.
+  if(piperLoaded.size > 2){
+    for(const other of Array.from(piperLoaded)){
+      if(other !== code && piperLoaded.size > 2){
+        piperLoaded.delete(other);
+        const old = piperVoices.get(other);
+        piperVoices.delete(other);
+        if(old){
+          old.then(v => { try{ v.session.release(); }catch{} }, () => {});
+        }
+      }
+    }
+  }
+
+  return voice;
+}
+
+function cleanWordForPiper(word){
+
+  let w = String(word).normalize("NFKC").replace(/­/g, "");
+
+  if(/^\(?(https?:\/\/|www\.)/i.test(w)){
+    return "";
+  }
+
+  w = w
+    .replace(/[。．]/g, ".")
+    .replace(/[、，]/g, ",")
+    .replace(/[「」『』《》【】]/g, "")
+    .replace(/[*_~^|\\`<>•●▪◦■□▶►◆◇★☆†‡§¶©®™#]/g, "")
+    .replace(/([!?.])\1+/g, "$1");
+
+  return w.trim();
+}
+
+async function buildPiperIds(origWords, voice, phonemize){
+
+  const idMap = voice.idMap;
+  const padIds = idMap["_"] || [0];
+  const prepared = origWords.map(cleanWordForPiper);
+  const items = [];
+
+  prepared.forEach((text, from) => {
+    for(const word of String(text).split(" ").filter(Boolean)){
+      const lead = (word.match(KITTEN_EDGE_LEAD) || [""])[0];
+      const rest = word.slice(lead.length);
+      const trail = rest ? (rest.match(KITTEN_EDGE_TRAIL) || [""])[0] : "";
+      const core = rest.slice(0, rest.length - trail.length);
+
+      for(const ch of lead){ items.push({ kind: "p", text: ch, from }); }
+
+      if(core){
+        // Chinese has no spaces: its own punctuation marks the pauses.
+        const parts = /[㐀-鿿]/.test(core) ? core.split(/([,.!?;:])/).filter(Boolean) : [core];
+        for(const part of parts){
+          items.push(/^[,.!?;:]$/.test(part) ? { kind: "p", text: part, from } : { kind: "w", text: part, from });
+        }
+      }
+
+      for(const ch of trail){ items.push({ kind: "p", text: ch, from }); }
+    }
+  });
+
+  const ids = [];
+  const wordTok = new Array(origWords.length).fill(-1);
+
+  for(const id of (idMap["^"] || [1])){ ids.push(id); }
+
+  const addSymbol = ch => {
+    const mapped = idMap[ch];
+    if(!mapped){
+      return false;
+    }
+    for(const id of mapped){ ids.push(id); }
+    for(const id of padIds){ ids.push(id); }
+    return true;
+  };
+
+  const addSpace = () => {
+    if(ids.length > (idMap["^"] || [1]).length){
+      addSymbol(" ");
+    }
+  };
+
+  let i = 0;
+
+  while(i < items.length){
+
+    const item = items[i];
+
+    if(item.kind === "p"){
+      const mark = /[(){}\[\]]/.test(item.text) ? "," : item.text;
+      const start = ids.length;
+      addSymbol(mark);
+      if(wordTok[item.from] < 0){ wordTok[item.from] = start; }
+      i++;
+      continue;
+    }
+
+    const group = [];
+
+    while(i < items.length && items[i].kind === "w"){
+      group.push(items[i]);
+      i++;
+    }
+
+    const partText = group.map(g => g.text).join(" ");
+    let phon = partText;
+
+    if(!voice.textMode){
+      const result = await phonemize(partText, voice.espeak);
+      phon = (Array.isArray(result) ? result : [String(result)]).join(" ");
+    }else{
+      phon = partText.toLowerCase();
+    }
+
+    phon = phon.replace(/\([a-z\-]+\)/g, "");
+
+    const words = phon.split(/\s+/).filter(Boolean);
+    const starts = [];
+
+    for(const phonWord of words){
+      addSpace();
+      starts.push(ids.length);
+      for(const ch of phonWord.normalize("NFD")){
+        addSymbol(ch);
+      }
+    }
+
+    if(starts.length === group.length){
+      group.forEach((g, k) => {
+        if(wordTok[g.from] < 0){ wordTok[g.from] = starts[k]; }
+      });
+    }else if(starts.length){
+      const begin = starts[0];
+      const weights = group.map(g => Math.max(1, g.text.length));
+      const sum = weights.reduce((a, b) => a + b, 0);
+      let acc = 0;
+      group.forEach((g, k) => {
+        if(wordTok[g.from] < 0){ wordTok[g.from] = begin + Math.round((ids.length - begin) * acc / sum); }
+        acc += weights[k];
+      });
+    }
+  }
+
+  for(const id of (idMap["$"] || [2])){ ids.push(id); }
+
+  let carry = Math.max(0, ids.length - 1);
+  for(let k = wordTok.length - 1; k >= 0; k--){
+    if(wordTok[k] < 0){ wordTok[k] = carry; }else{ carry = wordTok[k]; }
+  }
+
+  return { ids, wordTok };
+}
+
+async function generatePiperChunk(voice, text, speed){
+
+  return withTimeout((async () => {
+
+    const origWords = String(text).split(" ").filter(Boolean);
+
+    let phonemize = null;
+
+    if(!voice.textMode){
+      phonemize = (await loadKittenPhonemizer()).phonemize;
+    }
+
+    voiceLog("  turning text into sounds (" + voice.espeak + ")");
+    const built = await buildPiperIds(origWords, voice, phonemize);
+
+    if(built.ids.length < 4){
+      return { data: new Float32Array(0), sampleRate: voice.sampleRate, wordStarts: null };
+    }
+
+    const ort = window.ort;
+    const names = voice.session.inputNames || [];
+
+    const feeds = {
+      input: new ort.Tensor("int64", new BigInt64Array(built.ids.map(id => BigInt(id))), [1, built.ids.length]),
+      input_lengths: new ort.Tensor("int64", BigInt64Array.from([BigInt(built.ids.length)]), [1]),
+      scales: new ort.Tensor("float32", Float32Array.from([voice.noiseScale, voice.lengthScale / Math.max(0.5, speed || 1), voice.noiseW]), [3])
+    };
+
+    if(names.includes("sid")){
+      feeds.sid = new ort.Tensor("int64", BigInt64Array.from([BigInt(0)]), [1]);
+    }
+
+    voiceLog("  running the language model (" + built.ids.length + " tokens)");
+    const results = await runKittenInference(voice.session, feeds);
+    const output = results.output || Object.values(results)[0];
+
+    if(!output || !output.data){
+      throw new Error("The language voice returned no audio.");
+    }
+
+    const raw = Float32Array.from(output.data);
+    const wordStarts = built.wordTok.map(index => index / built.ids.length * raw.length);
+
+    return { data: raw, sampleRate: voice.sampleRate, wordStarts };
+
+  })(), KOKORO_GENERATE_TIMEOUT_MS, "The language voice timed out.");
+}
+
+// Decides, once per line, which language each part is read in.
+function planUnitLanguages(text, voice){
+
+  const words = String(text).split(/\s+/).filter(Boolean);
+  let baseLang = String(voice).startsWith("piper:") ? String(voice).slice(6) : "en";
+
+  const counts = {};
+  let letterWords = 0;
+
+  for(const word of words){
+    const script = scriptLanguageOf(word);
+    if(script && !(script === "el" && isGreekSymbolWord(word))){
+      counts[script] = (counts[script] || 0) + 1;
+    }
+    if(/\p{L}/u.test(word)){
+      letterWords++;
+    }
+  }
+
+  // Spanish, French and so on look like English letters: guess from the
+  // words used, and only switch when that voice is already on the device.
+  if(baseLang === "en"){
+    const guess = guessLatinLanguage(words);
+    if(guess){
+      if(piperIsReady(guess)){
+        baseLang = guess;
+      }else if(!hintedLanguages.has(guess)){
+        hintedLanguages.add(guess);
+        try{ showToast("This looks like " + piperLanguageName(guess) + ". Pick the " + piperLanguageName(guess) + " voice in the voice menu to hear it properly.", 6000); }catch{}
+      }
+    }
+  }
+
+  const voiced = new Set();
+
+  for(const script of Object.keys(counts)){
+    if(script === baseLang){
+      continue;
+    }
+    if(!TRANSLITERATORS[script]){
+      voiced.add(script);
+    }else if(piperIsReady(script)){
+      // Its voice is already on this device: use it, even for a single word.
+      voiced.add(script);
+    }else if(counts[script] / Math.max(1, letterWords) >= 0.5 && !hintedLanguages.has(script)){
+      // Mostly in that language, but the voice is a big first-time download:
+      // read it in English letters for now and say how to get the real voice.
+      hintedLanguages.add(script);
+      try{ showToast("Reading " + piperLanguageName(script) + " in English letters. Pick the " + piperLanguageName(script) + " voice in the voice menu for proper pronunciation.", 6000); }catch{}
+    }
+  }
+
+  return { baseLang, voiced };
+}
+
+function splitTextForKitten(text, baseLang, voiced){
+
+  baseLang = baseLang || "en";
+  voiced = voiced || new Set();
 
   const words = String(text).replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
   const pieces = [];
   let current = [];
   let length = 0;
+  let currentLang = null;
 
   const flush = endedSentence => {
     if(current.length){
-      pieces.push({ text: current.join(" "), sentenceEnd: endedSentence });
+      pieces.push({ text: current.join(" "), sentenceEnd: endedSentence, lang: currentLang || baseLang });
     }
     current = [];
     length = 0;
+    currentLang = null;
   };
 
-  for(const word of words){
+  for(const rawWord of words){
+
+    // Which language is this word in, and is it read by that language's
+    // voice, or spelled out in English letters?
+    const script = scriptLanguageOf(rawWord);
+    let word = rawWord;
+    let lang = null;
+
+    if(script && script !== baseLang){
+      if(voiced.has(script) && !(script === "el" && isGreekSymbolWord(rawWord))){
+        lang = script;
+      }else if(TRANSLITERATORS[script]){
+        word = TRANSLITERATORS[script](rawWord);
+        lang = baseLang;
+      }else{
+        lang = script;
+      }
+    }else if(/\p{L}/u.test(rawWord)){
+      lang = baseLang;
+    }
+
+    if(lang && current.length && currentLang && lang !== currentLang){
+      flush(false);
+    }
+
+    if(lang && !currentLang){
+      currentLang = lang;
+    }
 
     current.push(word);
     length += word.length + 1;
 
-    const sentenceEnd = endsSentence(word);
-    const minorEnd = endsWithMinorPause(word);
+    const sentenceEnd = endsSentence(word) || /[\u3002\uFF01\uFF1F][\"'\u201d\u300d)\]]*$/.test(word);
+    const minorEnd = endsWithMinorPause(word) || /[\u3001\uFF0C\uFF1B\uFF1A]$/.test(word);
 
     // The first piece is kept short so the sound starts sooner.
     const target = pieces.length ? KITTEN_CHUNK_TARGET : 70;
@@ -13882,8 +14735,8 @@ function splitTextForKitten(text){
 
   // A tiny leftover sounds odd on its own - fold it into its neighbour.
   for(let i = pieces.length - 1; i > 0; i--){
-    if(pieces[i].text.length < KITTEN_CHUNK_MIN){
-      pieces[i - 1] = { text: pieces[i - 1].text + " " + pieces[i].text, sentenceEnd: pieces[i].sentenceEnd };
+    if(pieces[i].text.length < KITTEN_CHUNK_MIN && pieces[i].lang === pieces[i - 1].lang){
+      pieces[i - 1] = { text: pieces[i - 1].text + " " + pieces[i].text, sentenceEnd: pieces[i].sentenceEnd, lang: pieces[i].lang };
       pieces.splice(i, 1);
     }
   }
@@ -14030,10 +14883,12 @@ const kokoroJobSets = new Set();
 
 function startKokoroPieceJobs(text, voice, rate){
 
-  const pieces = splitTextForKitten(text);
+  const plan = planUnitLanguages(text, voice);
+  const pieces = splitTextForKitten(text, plan.baseLang, plan.voiced);
 
   const set = {
     pieces,
+    slow: pieces.some(piece => piece.lang !== "en" && !piperLoaded.has(piece.lang)),
     wordCounts: pieces.map(piece => piece.text.split(" ").filter(Boolean).length),
     jobs: [],
     cancelled: false,
@@ -14060,7 +14915,39 @@ function startKokoroPieceJobs(text, voice, rate){
       const startedAt = Date.now();
       voiceLog("part " + (index + 1) + "/" + pieces.length + " (" + piece.text.length + " chars) ...");
 
-      const result = await generateKittenChunk(piece.text, voice, rate);
+      const wantedRate = Math.max(0.5, rate || 1);
+      const modelSpeed = Math.min(wantedRate, KITTEN_MODEL_MAX_SPEED);
+      const tempo = Math.min(4, Math.max(0.5, wantedRate / modelSpeed));
+
+      let result;
+
+      if(piece.lang === "en"){
+        result = await generateKittenChunk(piece.text, voice, modelSpeed);
+      }else{
+
+        try{
+          const languageVoice = await ensurePiperVoice(piece.lang);
+          result = await generatePiperChunk(languageVoice, piece.text, modelSpeed);
+        }catch(languageError){
+
+          voiceLog("language voice problem (" + piece.lang + "): " + ((languageError && languageError.message) || languageError));
+
+          // The line's own voice failing is a real failure; a foreign word
+          // inside an English line is just spelled out instead (or skipped).
+          if(piece.lang === plan.baseLang || String(voice).startsWith("piper:")){
+            throw languageError;
+          }
+
+          const spelled = TRANSLITERATORS[piece.lang] ? TRANSLITERATORS[piece.lang](piece.text) : "";
+          const spokenVoice = String(voice).startsWith("piper:") ? KITTEN_VOICES[0].id : voice;
+
+          if(spelled && spelled !== piece.text){
+            result = await generateKittenChunk(spelled, spokenVoice, modelSpeed);
+          }else{
+            result = { data: new Float32Array(0), sampleRate: 24000, wordStarts: null };
+          }
+        }
+      }
 
       voiceLog("  part " + (index + 1) + " done in " + ((Date.now() - startedAt) / 1000).toFixed(1) + "s, " + (result.data.length / result.sampleRate).toFixed(1) + "s of speech");
 
@@ -14083,7 +14970,7 @@ function startKokoroPieceJobs(text, voice, rate){
 
       const speech = levelKittenAudio(softenKittenAudio(source.slice(lead, tail), sr));
       const isLast = index === pieces.length - 1;
-      const gapSamples = isLast ? 0 : Math.round(((piece.sentenceEnd ? 0.14 : 0.04) / Math.max(0.5, rate || 1)) * sr);
+      const gapSamples = isLast ? 0 : Math.round(((piece.sentenceEnd ? 0.14 : 0.04) / Math.max(0.5, modelSpeed)) * sr);
 
       const data = new Float32Array(speech.length + gapSamples);
       data.set(speech);
@@ -14092,7 +14979,7 @@ function startKokoroPieceJobs(text, voice, rate){
         ? result.wordStarts.map(sample => Math.max(0, (sample - lead) / sr * 1000))
         : null;
 
-      return { data, sampleRate: sr, speechSamples: speech.length, startsMs };
+      return { data, sampleRate: sr, speechSamples: speech.length, startsMs, tempo };
     });
 
     job.catch(() => {});
@@ -14349,7 +15236,9 @@ function primeKokoroAudioForAutoplay(){
 // as the real, immediate failure it is means one bad attempt falls
 // back to the browser voice right away instead of several silent,
 // increasingly expensive retries that never produce any audio.
-function playKokoroPcm(data, sampleRate, onEnded, onFailure){
+function playKokoroPcm(data, sampleRate, onEnded, onFailure, tempo){
+
+  tempo = tempo > 0 ? tempo : 1;
 
   // A clip with next to nothing in it cannot be played (and some
   // browsers reject it as a broken file), so it counts as finished.
@@ -14424,9 +15313,9 @@ function playKokoroPcm(data, sampleRate, onEnded, onFailure){
     };
 
     if(way === "element"){
-      startKokoroElement(data, sampleRate, alive, done, failed, url => { wavUrl = url; });
+      startKokoroElement(data, sampleRate, alive, done, failed, url => { wavUrl = url; }, tempo);
     }else{
-      startKokoroWebAudio(data, sampleRate, alive, done, failed);
+      startKokoroWebAudio(data, sampleRate, alive, done, failed, tempo);
     }
   };
 
@@ -14448,7 +15337,7 @@ function detachKokoroElement(){
   revokeKokoroAudioUrl();
 }
 
-function startKokoroElement(data, sampleRate, alive, done, failed, rememberUrl){
+function startKokoroElement(data, sampleRate, alive, done, failed, rememberUrl, tempo){
 
   const audioEl = getKokoroAudioElement();
 
@@ -14484,7 +15373,19 @@ function startKokoroElement(data, sampleRate, alive, done, failed, rememberUrl){
     failed("player error" + (mediaError ? " code " + mediaError.code + (mediaError.message ? " (" + mediaError.message + ")" : "") : ""));
   };
 
+  // Faster than normal: speed up the clear clip and keep the pitch natural.
+  try{
+    audioEl.preservesPitch = true;
+    audioEl.webkitPreservesPitch = true;
+    audioEl.mozPreservesPitch = true;
+    audioEl.defaultPlaybackRate = tempo || 1;
+  }catch{}
+
   audioEl.src = url;
+
+  try{
+    audioEl.playbackRate = tempo || 1;
+  }catch{}
 
   const playResult = audioEl.play();
 
@@ -14500,7 +15401,7 @@ function startKokoroElement(data, sampleRate, alive, done, failed, rememberUrl){
   }
 }
 
-function startKokoroWebAudio(data, sampleRate, alive, done, failed){
+function startKokoroWebAudio(data, sampleRate, alive, done, failed, tempo){
 
   let ctx;
 
@@ -14531,6 +15432,10 @@ function startKokoroWebAudio(data, sampleRate, alive, done, failed){
       node.buffer = buffer;
       node.connect(ctx.destination);
 
+      // Web Audio's playbackRate shifts the pitch too, so it is only used
+      // here as the fallback; a mild speed-up still sounds fine.
+      node.playbackRate.value = tempo || 1;
+
       node.onended = () => {
         if(kokoroWebSource === node){
           kokoroWebSource = null;
@@ -14542,7 +15447,7 @@ function startKokoroWebAudio(data, sampleRate, alive, done, failed){
       node.start();
 
       const startedAt = ctx.currentTime;
-      kokoroClock = () => Math.max(0, (ctx.currentTime - startedAt - (ctx.outputLatency || 0)) * 1000);
+      kokoroClock = () => Math.max(0, (ctx.currentTime - startedAt - (ctx.outputLatency || 0)) * 1000 * (tempo || 1));
 
     }catch(error){
       failed(((error && error.name) || "error") + (error && error.message ? " (" + error.message + ")" : ""));
@@ -14606,7 +15511,7 @@ function stopKokoroAudioQuietly(){
 // A phone can take a long while to render a paragraph. While the
 // model is genuinely working, that is progress - not a stall for the
 // watchdog to "fix" by cancelling the work and starting it again.
-function whileKokoroWorking(token, promise){
+function whileKokoroWorking(token, promise, limitMs, quiet){
 
   const startedAt = Date.now();
   let reported = false;
@@ -14617,12 +15522,12 @@ function whileKokoroWorking(token, promise){
 
     // Past this the work is not "slow", it is stuck: stop vouching for it
     // so the normal stall handling can step in.
-    if(waited < 100000 && token === reading.currentToken && reading.active && !reading.paused){
+    if(waited < (limitMs || 100000) && token === reading.currentToken && reading.active && !reading.paused){
       noteReadingProgress();
       reading.stallAllowanceMs = Math.max(reading.stallAllowanceMs || 0, 20000);
     }
 
-    if(waited > 25000 && !reported && token === reading.currentToken){
+    if(waited > 25000 && !reported && !quiet && token === reading.currentToken){
       reported = true;
       voiceLog("still waiting after " + Math.round(waited / 1000) + "s");
       showVoiceReport("The built-in voice is taking very long (live report)");
@@ -14768,7 +15673,8 @@ async function speakUnitWithKokoro(unit, generation){
     // behind (or the short 6s default) to judge a load that can
     // legitimately take much longer, and would fire a pointless
     // restart in the middle of it.
-    const needsFreshLoad = kokoroLoadState !== "ready";
+    const baseIsLanguageVoice = String(kokoroVoiceName).startsWith("piper:");
+    const needsFreshLoad = !baseIsLanguageVoice && kokoroLoadState !== "ready";
 
     reading.stallAllowanceMs = needsFreshLoad ? 120000
       : Math.max(WATCHDOG_BASE_STALL_MS, wordMatches.length * 300 + 8000);
@@ -14790,7 +15696,9 @@ async function speakUnitWithKokoro(unit, generation){
       }
     }
 
-    await whileKokoroWorking(token, loadKokoroTTS());
+    if(!baseIsLanguageVoice){
+      await whileKokoroWorking(token, loadKokoroTTS());
+    }
 
     if(token !== reading.currentToken){
       return;
@@ -14803,6 +15711,11 @@ async function speakUnitWithKokoro(unit, generation){
     // waits on the worker here.
     const jobSet = consumeKokoroPrefetch(unit, speakText, kokoroVoiceName, rate)
       || startKokoroPieceJobs(speakText, kokoroVoiceName, rate);
+
+    if(jobSet.slow){
+      // A language voice may need to be fetched and started first.
+      reading.stallAllowanceMs = Math.max(reading.stallAllowanceMs || 0, 600000);
+    }
 
     // Anything still being made for some other line is no longer wanted.
     for(const other of kokoroJobSets){
@@ -14846,7 +15759,7 @@ async function speakUnitWithKokoro(unit, generation){
 
     for(let index = 0; index < jobSet.pieces.length; index++){
 
-      const result = await whileKokoroWorking(token, jobSet.jobs[index]);
+      const result = await whileKokoroWorking(token, jobSet.jobs[index], jobSet.slow ? 600000 : 100000, jobSet.slow);
 
       if(token !== reading.currentToken){
         return;
@@ -14936,7 +15849,7 @@ async function speakUnitWithKokoro(unit, generation){
         playKokoroPcm(result.data, result.sampleRate, () => resolve("ended"), error => {
           fallBackFromKokoro(error);
           resolve("failed");
-        });
+        }, result.tempo);
       });
 
       clearInterval(clockTimer);
