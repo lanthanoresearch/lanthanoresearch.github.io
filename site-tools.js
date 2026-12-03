@@ -2562,3 +2562,317 @@ if(document.readyState === "loading") document.addEventListener("DOMContentLoade
   }
   if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", relabel); else relabel();
 })();
+
+
+/* ---------------------------------------------------------------
+   Media controls (lock screen / notification / keyboard media keys)
+
+   Every video or audio that plays shows up in the phone's, tablet's or
+   computer's own media controls: the title, the picture, the time with a
+   seek bar, play / pause and skip back / forward 10 seconds. If a browser
+   stops a video itself as the screen goes off, it carries on, so listening
+   in the background works. Media is found automatically; the PDF viewer has
+   its own version (it shows "Page 3 of 12"), so it is left alone here.
+--------------------------------------------------------------- */
+(function(){
+"use strict";
+
+if(window.LanthanoMedia){ return; }
+
+var ms = navigator.mediaSession;
+
+if(!ms || typeof MediaMetadata !== "function"){ return; }
+
+if(/(^|\/)pdf\.html$/i.test(location.pathname)){ return; }
+
+var SEEK_SECONDS = 10;
+var ARTIST = "Lanthano Research";
+
+var active = null;          // the media element that owns the controls
+var pausedFromOutside = false;
+var hiddenAt = 0;
+var playingWhenHidden = false;
+var lastPositionPush = 0;
+
+var EVENTS = ["play", "playing", "pause", "ended", "durationchange", "loadedmetadata", "ratechange", "seeked", "timeupdate", "emptied", "volumechange"];
+
+function safe(fn){ try{ return fn(); }catch(e){ return undefined; } }
+
+function isMedia(el){
+  return el && (el.tagName === "VIDEO" || el.tagName === "AUDIO");
+}
+
+// Decorative clips (muted loops, previews) never take over the controls.
+function isReal(el){
+  if(!isMedia(el)){ return false; }
+  if(el.hasAttribute("data-no-media-session")){ return false; }
+  if(el.muted && (el.loop || el.volume === 0)){ return false; }
+  return true;
+}
+
+function cleanTitle(text){
+  return String(text || "")
+    .replace(/\s*[|–—-]\s*Lanthano Research.*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function absolute(url){
+  return safe(function(){ return new URL(url, location.href).href; }) || "";
+}
+
+function siteIcon(){
+  var link = document.querySelector('link[rel~="icon"]');
+  return link ? absolute(link.getAttribute("href")) : "";
+}
+
+function currentTitle(el){
+  var own = el && (el.getAttribute("data-title") || el.getAttribute("title"));
+  var page = cleanTitle(document.title);
+  var generic = /^(video|pdf viewer|image|loading.*)$/i.test(page);
+  return cleanTitle(own) || (generic ? "" : page) || "Lanthano Research";
+}
+
+function artworkFor(el){
+  var list = [];
+  var seen = {};
+
+  function add(url, sizes){
+    var full = absolute(url);
+    var key = full + "|" + (sizes || "512x512");
+    if(!full || seen[key]){ return; }
+    seen[key] = true;
+    var type = /\.png(\?|$)/i.test(full) ? "image/png" : (/\.webp(\?|$)/i.test(full) ? "image/webp" : (/\.jpe?g(\?|$)/i.test(full) ? "image/jpeg" : ""));
+    var item = { src: full, sizes: sizes || "512x512" };
+    if(type){ item.type = type; }
+    list.push(item);
+  }
+
+  if(el && el.poster){ add(el.poster); }
+  var og = document.querySelector('meta[property="og:image"]');
+  if(og){ add(og.getAttribute("content")); }
+  var icon = siteIcon();
+  if(icon){ add(icon, "512x512"); add(icon, "192x192"); add(icon, "96x96"); }
+  return list;
+}
+
+function setMetadata(){
+
+  if(!active){ return; }
+
+  safe(function(){
+    ms.metadata = new MediaMetadata({
+      title: currentTitle(active),
+      artist: ARTIST,
+      album: "",
+      artwork: artworkFor(active)
+    });
+  });
+}
+
+function setState(){
+
+  if(!active){ return; }
+
+  safe(function(){
+    ms.playbackState = (active.paused || active.ended) ? "paused" : "playing";
+  });
+}
+
+// The time bar. Live streams have no length, so they get no bar.
+function setPosition(force){
+
+  if(!active){ return; }
+
+  var now = Date.now();
+
+  if(!force && now - lastPositionPush < 4000){ return; }
+
+  lastPositionPush = now;
+
+  var duration = active.duration;
+
+  if(!isFinite(duration) || duration <= 0){
+    safe(function(){ ms.setPositionState(); });
+    return;
+  }
+
+  safe(function(){
+    ms.setPositionState({
+      duration: duration,
+      playbackRate: active.playbackRate > 0 ? active.playbackRate : 1,
+      position: Math.min(Math.max(active.currentTime || 0, 0), duration)
+    });
+  });
+}
+
+function refresh(){
+  setMetadata();
+  setState();
+  setPosition(true);
+}
+
+function onEvent(event){
+
+  if(!active || event.target !== active){ return; }
+
+  var type = event.type;
+
+  if(type === "emptied"){
+    safe(function(){ ms.setPositionState(); });
+    return;
+  }
+
+  if(type === "timeupdate"){
+    setPosition(false);
+    return;
+  }
+
+  if(type === "play" || type === "playing"){
+    pausedFromOutside = false;
+  }
+
+  if(type === "loadedmetadata" || type === "durationchange"){
+    setMetadata();
+  }
+
+  setState();
+  setPosition(true);
+
+  // The browser stopped the video itself right after the screen went off or
+  // the app left the screen: carry on, so listening in the background works.
+  if(type === "pause" && document.hidden && playingWhenHidden && !pausedFromOutside && !active.ended && Date.now() - hiddenAt < 3000){
+    playingWhenHidden = false;
+    safe(function(){
+      var attempt = active.play();
+      if(attempt && attempt.catch){ attempt.catch(function(){}); }
+    });
+  }
+}
+
+function seekTo(seconds){
+
+  if(!active){ return; }
+
+  var duration = isFinite(active.duration) ? active.duration : Infinity;
+  var target = Math.min(Math.max(seconds, 0), duration);
+
+  safe(function(){ active.currentTime = target; });
+  setPosition(true);
+}
+
+function setHandlers(){
+
+  function set(action, handler){
+    safe(function(){ ms.setActionHandler(action, handler); });
+  }
+
+  set("play", function(){
+    pausedFromOutside = false;
+    if(active){
+      var attempt = safe(function(){ return active.play(); });
+      if(attempt && attempt.catch){ attempt.catch(function(){}); }
+    }
+  });
+
+  set("pause", function(){
+    pausedFromOutside = true;
+    if(active){ safe(function(){ active.pause(); }); }
+  });
+
+  set("stop", function(){
+    pausedFromOutside = true;
+    if(active){
+      safe(function(){ active.pause(); active.currentTime = 0; });
+      setPosition(true);
+      setState();
+    }
+  });
+
+  set("seekbackward", function(details){
+    if(active){ seekTo(active.currentTime - ((details && details.seekOffset) || SEEK_SECONDS)); }
+  });
+
+  set("seekforward", function(details){
+    if(active){ seekTo(active.currentTime + ((details && details.seekOffset) || SEEK_SECONDS)); }
+  });
+
+  set("seekto", function(details){
+    if(!active || !details || typeof details.seekTime !== "number"){ return; }
+    if(details.fastSeek && typeof active.fastSeek === "function"){
+      safe(function(){ active.fastSeek(details.seekTime); });
+      setPosition(true);
+    }else{
+      seekTo(details.seekTime);
+    }
+  });
+
+  // Skip buttons: only when a page says what "next" and "previous" mean.
+  set("previoustrack", api.onPrevious ? function(){ api.onPrevious(); } : null);
+  set("nexttrack", api.onNext ? function(){ api.onNext(); } : null);
+}
+
+function activate(el){
+
+  if(!isReal(el)){ return; }
+
+  if(active && active !== el){
+    var old = active;
+    EVENTS.forEach(function(name){ old.removeEventListener(name, onEvent); });
+  }
+
+  if(active !== el){
+    active = el;
+    EVENTS.forEach(function(name){ el.addEventListener(name, onEvent); });
+    setHandlers();
+  }
+
+  refresh();
+}
+
+var api = {
+  onPrevious: null,
+  onNext: null,
+  use: activate,
+  refresh: refresh,
+  get active(){ return active; }
+};
+
+window.LanthanoMedia = api;
+
+// Any media that starts playing takes the controls (events do not bubble,
+// so this listens during the capture phase).
+document.addEventListener("play", function(event){
+  if(isMedia(event.target)){ activate(event.target); }
+}, true);
+
+// Media that was muted while it started and is unmuted later.
+document.addEventListener("volumechange", function(event){
+  var el = event.target;
+  if(isMedia(el) && el !== active && !el.paused && isReal(el)){ activate(el); }
+}, true);
+
+document.addEventListener("visibilitychange", function(){
+  if(document.hidden){
+    hiddenAt = Date.now();
+    playingWhenHidden = Boolean(active && !active.paused && !active.ended);
+  }else{
+    playingWhenHidden = false;
+    if(active){ refresh(); }
+  }
+});
+
+// Something may already be playing by the time the page is ready, and the
+// page sets its title after the video is chosen.
+document.addEventListener("DOMContentLoaded", function(){
+  safe(function(){
+    var titleEl = document.querySelector("title");
+    if(titleEl){
+      new MutationObserver(function(){ if(active){ setMetadata(); } }).observe(titleEl, { childList: true, characterData: true, subtree: true });
+    }
+  });
+  var playing = Array.prototype.slice.call(document.querySelectorAll("video, audio")).filter(function(el){ return !el.paused && isReal(el); })[0];
+  if(playing){ activate(playing); }
+});
+
+})();
