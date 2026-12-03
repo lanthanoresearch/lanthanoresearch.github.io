@@ -12104,7 +12104,7 @@ if(SUPPORTS_SPEECH){
     // itself reports it's genuinely NOT playing anymore, that's a
     // real interruption it didn't survive, and the same restart used
     // for speechSynthesis below is the right fallback for it too.
-    if(neuralVoiceEnabled && kokoroActiveSource && !kokoroActiveSource.paused && !kokoroActiveSource.ended){
+    if(neuralVoiceEnabled && (kokoroWebSource || (kokoroActiveSource && !kokoroActiveSource.paused && !kokoroActiveSource.ended))){
       startWatchdog();
       return;
     }
@@ -13604,6 +13604,83 @@ function getKokoroAudioElement(){
   return kokoroActiveSource;
 }
 
+// Second way to play the same audio, used when the <audio> element
+// refuses a clip (some phones and browsers do, for no visible reason).
+// It hands the raw samples straight to Web Audio, so there is no file
+// to decode and nothing for the browser to reject.
+let kokoroAudioCtx = null;
+let kokoroWebSource = null;
+let kokoroPreferWebAudio = false;
+
+function getKokoroAudioContext(){
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  if(!AudioCtor){
+    throw new Error("Web Audio is not available.");
+  }
+  if(!kokoroAudioCtx){
+    kokoroAudioCtx = new AudioCtor();
+  }
+  return kokoroAudioCtx;
+}
+
+function playKokoroViaWebAudio(data, sampleRate, onEnded, onFailure){
+
+  try{
+
+    const ctx = getKokoroAudioContext();
+
+    const begin = () => {
+
+      try{
+
+        const buffer = ctx.createBuffer(1, data.length, sampleRate);
+        buffer.copyToChannel(data instanceof Float32Array ? data : Float32Array.from(data), 0);
+
+        const node = ctx.createBufferSource();
+        node.buffer = buffer;
+        node.connect(ctx.destination);
+
+        let finished = false;
+
+        node.onended = () => {
+          if(finished){
+            return;
+          }
+          finished = true;
+          if(kokoroWebSource === node){
+            kokoroWebSource = null;
+          }
+          onEnded();
+        };
+
+        kokoroWebSource = node;
+        node.start();
+
+      }catch(error){
+        onFailure(error);
+      }
+    };
+
+    if(ctx.state === "suspended"){
+      ctx.resume().then(begin, onFailure);
+    }else{
+      begin();
+    }
+
+  }catch(error){
+    onFailure(error);
+  }
+}
+
+function stopKokoroWebAudio(){
+  const node = kokoroWebSource;
+  kokoroWebSource = null;
+  if(node){
+    try{ node.onended = null; }catch{}
+    try{ node.stop(); }catch{}
+  }
+}
+
 function revokeKokoroAudioUrl(){
   if(kokoroAudioObjectUrl){
     try{
@@ -13624,6 +13701,15 @@ function primeKokoroAudioForAutoplay(){
 
   if(!neuralVoiceEnabled && !deviceNeedsOwnVoice()){
     return;
+  }
+
+  try{
+    const ctx = getKokoroAudioContext();
+    if(ctx.state === "suspended"){
+      ctx.resume().catch(() => {});
+    }
+  }catch{
+    // No Web Audio here - the <audio> element is used on its own.
   }
 
   try{
@@ -13664,6 +13750,20 @@ function primeKokoroAudioForAutoplay(){
 // increasingly expensive retries that never produce any audio.
 function playKokoroPcm(data, sampleRate, onEnded, onFailure){
 
+  // A clip with next to nothing in it cannot be played (and some
+  // browsers reject it as a broken file), so it counts as finished.
+  if(!data || data.length < 480){
+    setTimeout(onEnded, 0);
+    return null;
+  }
+
+  if(kokoroPreferWebAudio){
+    revokeKokoroAudioUrl();
+    try{ if(kokoroActiveSource){ kokoroActiveSource.onended = null; kokoroActiveSource.onerror = null; kokoroActiveSource.pause(); } }catch{}
+    playKokoroViaWebAudio(data, sampleRate, onEnded, onFailure);
+    return null;
+  }
+
   const blob = pcmToWavBlob(data, sampleRate);
   const url = URL.createObjectURL(blob);
 
@@ -13696,8 +13796,19 @@ function playKokoroPcm(data, sampleRate, onEnded, onFailure){
       return;
     }
     settled = true;
-    console.warn("Read Aloud: Kokoro audio element playback failed.");
-    onFailure(new Error("Kokoro audio element playback failed."));
+
+    const mediaError = audioEl.error;
+    const detail = mediaError ? " (code " + mediaError.code + (mediaError.message ? ": " + mediaError.message : "") + ")" : "";
+
+    console.warn("Read Aloud: Kokoro audio element playback failed" + detail + " - trying Web Audio.");
+
+    kokoroPreferWebAudio = true;
+    revokeKokoroAudioUrl();
+    try{ audioEl.onended = null; audioEl.onerror = null; audioEl.pause(); }catch{}
+
+    playKokoroViaWebAudio(data, sampleRate, onEnded, webError => {
+      onFailure(new Error("Audio playback failed" + detail + (webError && webError.message ? "; " + webError.message : "")));
+    });
   };
 
   // Kokoro playback needs to keep going even if the tab loses focus
@@ -13713,9 +13824,21 @@ function playKokoroPcm(data, sampleRate, onEnded, onFailure){
       if(settled){
         return;
       }
+      // Stopped or replaced on purpose (pause, skip, next unit): not a failure.
+      if((error && error.name === "AbortError") || kokoroAudioObjectUrl !== url){
+        settled = true;
+        return;
+      }
       settled = true;
-      console.warn("Read Aloud: Kokoro audio element couldn't start:", error);
-      onFailure(error);
+      console.warn("Read Aloud: Kokoro audio element couldn't start:", error, "- trying Web Audio.");
+
+      kokoroPreferWebAudio = true;
+      revokeKokoroAudioUrl();
+      try{ audioEl.onended = null; audioEl.onerror = null; audioEl.pause(); }catch{}
+
+      playKokoroViaWebAudio(data, sampleRate, onEnded, webError => {
+        onFailure(new Error("Audio couldn't start: " + ((error && error.message) || error) + (webError && webError.message ? "; " + webError.message : "")));
+      });
     });
   }
 
@@ -13732,6 +13855,7 @@ function playKokoroPcm(data, sampleRate, onEnded, onFailure){
 // only pauses it and frees whatever blob URL it was currently
 // holding.
 function stopKokoroAudioQuietly(){
+  stopKokoroWebAudio();
   if(kokoroActiveSource){
     try{
       kokoroActiveSource.onended = null;
