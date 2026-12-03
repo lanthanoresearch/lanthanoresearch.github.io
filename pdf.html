@@ -7245,6 +7245,62 @@ let kittenFromApp = false;
 let builtInVoiceNames = [];
 let builtInWanted = false;      // the saved choice was a built-in voice
 
+// A short diary of what the built-in voice is doing. When something
+// goes wrong it is shown on screen so it can be read (or photographed)
+// instead of guessed at.
+const voiceLogLines = [];
+const voiceLogStart = Date.now();
+
+function voiceLog(text){
+  voiceLogLines.push(((Date.now() - voiceLogStart) / 1000).toFixed(1) + "s  " + text);
+  if(voiceLogLines.length > 45){
+    voiceLogLines.shift();
+  }
+}
+
+function showVoiceReport(title){
+
+  try{
+
+    let panel = document.getElementById("voiceReportPanel");
+
+    if(!panel){
+      panel = document.createElement("div");
+      panel.id = "voiceReportPanel";
+      panel.style.cssText = "position:fixed;left:0;right:0;bottom:0;max-height:55vh;overflow:auto;z-index:2147483000;background:#0d1117;color:#d7dde8;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;padding:10px 12px 14px;border-top:2px solid #f87171;box-shadow:0 -6px 24px rgba(0,0,0,.5)";
+      document.body.appendChild(panel);
+    }
+
+    panel.textContent = "";
+
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:6px;font:600 13px system-ui,sans-serif;color:#fca5a5";
+    head.textContent = title || "Read Aloud voice report";
+
+    const close = document.createElement("button");
+    close.textContent = "Close";
+    close.style.cssText = "background:#374151;color:#fff;border:0;border-radius:6px;padding:6px 12px;font:13px system-ui,sans-serif";
+    close.onclick = () => panel.remove();
+    head.appendChild(close);
+
+    const body = document.createElement("pre");
+    body.style.cssText = "margin:0;white-space:pre-wrap;word-break:break-word";
+    body.textContent = voiceLogLines.join("\n");
+
+    panel.append(head, body);
+
+  }catch{}
+}
+
+window.addEventListener("error", event => {
+  voiceLog("page error: " + (event && event.message ? event.message : "unknown"));
+});
+
+window.addEventListener("unhandledrejection", event => {
+  const reason = event && event.reason;
+  voiceLog("unhandled: " + ((reason && reason.message) || reason));
+});
+
 // The installed apps move to the built-in voice when a device voice
 // fails or stays silent. The website never does: with a speech engine
 // present it behaves exactly as it always has.
@@ -7325,6 +7381,8 @@ function ownVoiceFailed(error){
   kokoroPrefetch = null;
 
   console.warn("Read Aloud: the downloaded voice failed:", error);
+  voiceLog("FAILED: " + ((error && error.message) || error));
+  showVoiceReport("The built-in voice stopped: " + describeKokoroError(error));
 
   if(error && error.noVoicePack){
     showToast("Read Aloud's voice isn't in this version of the app. Install the newest app from the Install page.", 7000);
@@ -12030,11 +12088,19 @@ function startWatchdog(){
       // honestly as paused (with a working Resume button) rather
       // than leaving a "playing" icon over silence indefinitely.
       console.warn("Read Aloud: still stalled after retrying - pausing.");
+      if(neuralVoiceEnabled){
+        voiceLog("STALLED: nothing happened for " + Math.round(elapsed / 1000) + "s (allowed " + Math.round(allowance / 1000) + "s), paused");
+        showVoiceReport("Read Aloud stopped: the built-in voice stalled");
+      }
       pauseReading();
       return;
     }
 
     watchdogRetries++;
+
+    if(neuralVoiceEnabled){
+      voiceLog("no progress for " + Math.round(elapsed / 1000) + "s - restarting the line (try " + (watchdogRetries) + ")");
+    }
 
     console.warn(`Read Aloud: no progress for ${Math.round(elapsed / 1000)}s - restarting the current line (attempt ${watchdogRetries}/${WATCHDOG_MAX_RETRIES}).`);
 
@@ -13221,7 +13287,9 @@ async function kittenCachedFetch(url){
       // Clone BEFORE the caller ever reads the body - a Response's
       // body can only be consumed once, and the caller below reads
       // this same response via a streaming reader for progress.
-      await cache.put(url, response.clone());
+      // Not waited for: the caller is about to read this same download, and
+      // waiting for the copy to finish first can stall a big file.
+      cache.put(url, response.clone()).catch(() => {});
     }catch{
       // Storage full, quota exceeded, private browsing, etc. - the
       // fetch itself still succeeded, so this failing just means no
@@ -13256,7 +13324,9 @@ function loadKokoroTTS(){
       throw missing;
     }
 
+    voiceLog("loading the voice engine");
     const ort = await loadKittenOrtScript();
+    voiceLog("engine ready (" + (kittenFromApp ? "built-in files" : "internet files") + ")");
 
     ort.env.wasm.wasmPaths = KITTEN_ONNX_WASM_BASE;
 
@@ -13267,7 +13337,9 @@ function loadKokoroTTS(){
     // that doesn't support being CDN-loaded inside a custom one.
     ort.env.wasm.proxy = true;
 
+    voiceLog("getting the voice model");
     const modelResponse = await kittenCachedFetch(KITTEN_MODEL_FILE_URL);
+    voiceLog("model response " + modelResponse.status + ", length " + (modelResponse.headers.get("content-length") || "unknown"));
 
     if(!modelResponse.ok){
       throw new Error(`Failed to download the Kitten TTS model (${modelResponse.status}).`);
@@ -13306,6 +13378,7 @@ function loadKokoroTTS(){
       }
     }
 
+    voiceLog("model downloaded: " + (loadedBytes / 1048576).toFixed(1) + " MB");
     const modelBytes = new Uint8Array(loadedBytes);
     let position = 0;
 
@@ -13322,10 +13395,14 @@ function loadKokoroTTS(){
 
     const voicesBuffer = await voicesResponse.arrayBuffer();
 
+    voiceLog("starting the model (this is the slow part on a phone)");
+
     const [session, voices] = await Promise.all([
       ort.InferenceSession.create(modelBytes.buffer, { executionProviders: ["wasm"] }),
       parseKittenNpz(voicesBuffer)
     ]);
+
+    voiceLog("model ready");
 
     return { session, voices };
 
@@ -13671,7 +13748,12 @@ async function generateKokoroAudio(text, voiceName, speed){
 
   for(const piece of pieces){
 
+    const startedAt = Date.now();
+    voiceLog("sentence " + (rendered.length + 1) + "/" + pieces.length + " (" + piece.text.length + " chars) ...");
+
     const result = await generateKittenChunk(piece.text, voiceName, speed);
+
+    voiceLog("  done in " + ((Date.now() - startedAt) / 1000).toFixed(1) + "s, " + (result.data.length / result.sampleRate).toFixed(1) + "s of speech");
 
     sampleRate = result.sampleRate;
 
@@ -14011,6 +14093,7 @@ function playKokoroPcm(data, sampleRate, onEnded, onFailure){
       return;
     }
     finished = true;
+    voiceLog("play gave up");
     onFailure(new Error("Audio couldn't start: " + (reasons.join("; ") || "unknown reason")));
   };
 
@@ -14043,6 +14126,7 @@ function playKokoroPcm(data, sampleRate, onEnded, onFailure){
       }
       moved = true;
       reasons.push(way + ": " + why);
+      voiceLog("play " + way + " failed: " + why);
       stopKokoroWebAudio();
       detachKokoroElement();
       kokoroPreferWebAudio = (way === "element");
@@ -14452,6 +14536,8 @@ async function speakUnitWithKokoro(unit, generation){
       }
 
       console.warn("Read Aloud: Kokoro playback failed - falling back to the browser voice for this session.", error);
+      voiceLog("FAILED (playback): " + ((error && error.message) || error));
+      showVoiceReport("The built-in voice failed: " + describeKokoroError(error));
 
       neuralVoiceEnabled = false;
       kokoroPrefetch = null;
@@ -14529,6 +14615,8 @@ async function speakUnitWithKokoro(unit, generation){
       return;
     }
     console.warn("Read Aloud: Kokoro generation failed - falling back to the browser voice for this session.", error);
+    voiceLog("FAILED (making speech): " + ((error && error.message) || error));
+    showVoiceReport("The built-in voice failed: " + describeKokoroError(error));
     neuralVoiceEnabled = false;
     kokoroPrefetch = null;
     syncNeuralVoiceToggleUI();
