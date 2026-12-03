@@ -7247,6 +7247,10 @@ let builtInWanted = false;      // the saved choice was a built-in voice
 
 // Voices for other languages (downloaded the first time they are used,
 // then kept on the device). "region" is the preferred regional variant.
+// Off for now: the built-in voices are English only. Everything for the
+// other languages is kept, switched off by this one setting.
+const LANGUAGE_VOICES_ENABLED = false;
+
 const PIPER_LANGUAGES = [
   { code: "es", name: "Spanish", region: "es_ES" },
   { code: "fr", name: "French", region: "fr_FR" },
@@ -12864,7 +12868,7 @@ function builtInVoices(){
   }
 
   // Voices for other languages (only offered where the built-in engine is).
-  if(kittenFromApp){
+  if(kittenFromApp && LANGUAGE_VOICES_ENABLED){
     for(const language of PIPER_LANGUAGES){
       list.push({ id: "piper:" + language.code, label: language.name, short: language.name, group: "lang" });
     }
@@ -12895,6 +12899,11 @@ function onBuiltInPackFound(){
     if(!isBuiltInVoiceId(kokoroVoiceName)){
       kokoroVoiceName = builtInVoices()[0].id;
     }
+  }
+
+  // A saved language voice that is no longer offered goes back to the default.
+  if(neuralVoiceEnabled && String(kokoroVoiceName).startsWith("piper:") && !isBuiltInVoiceId(kokoroVoiceName)){
+    kokoroVoiceName = builtInVoices()[0].id;
   }
 
   try{
@@ -13543,15 +13552,58 @@ function loadKokoroTTS(){
 // the real timing). They make the built-in voice say things the way the
 // device voices do: symbols that are not meant to be read are skipped,
 // references and ranges are spoken naturally.
+// Accented and special letters are read as the plain letter ("café" is
+// "cafe", "Søren" is "Soren"); symbols that would otherwise be read out by
+// name ("multiplication sign") become the words people say, or are dropped.
+const KITTEN_LETTER_FOLD = { "ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ß": "ss", "đ": "d", "Đ": "D", "ð": "d", "Ð": "D", "þ": "th", "Þ": "Th", "ł": "l", "Ł": "L", "ı": "i", "ŋ": "ng", "ĸ": "k", "ħ": "h", "Ħ": "H", "ŧ": "t", "ſ": "s", "ƒ": "f" };
+
+function foldForEnglish(text){
+
+  return String(text)
+    .replace(/[øØæÆœŒßđĐðÐþÞłŁıŋĸħĦŧſƒ]/g, c => KITTEN_LETTER_FOLD[c])
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .normalize("NFC")
+    .replace(/(\d)\s?°/g, "$1 degrees")
+    .replace(/°/g, "")
+    .replace(/×/g, " times ")
+    .replace(/÷/g, " divided by ")
+    .replace(/[±]/g, " plus or minus ")
+    .replace(/²/g, " squared")
+    .replace(/³/g, " cubed")
+    .replace(/¹/g, "")
+    .replace(/½/g, " one half ")
+    .replace(/¼/g, " one quarter ")
+    .replace(/¾/g, " three quarters ")
+    .replace(/€/g, "euro ")
+    .replace(/£/g, "pound ")
+    .replace(/¥/g, "yen ")
+    .replace(/¢/g, " cents")
+    .replace(/≈/g, " approximately ")
+    .replace(/≤/g, " less than or equal to ")
+    .replace(/≥/g, " greater than or equal to ")
+    .replace(/≠/g, " not equal to ")
+    .replace(/∞/g, " infinity ")
+    .replace(/√/g, " square root of ")
+    .replace(/[\u2212\u2010\u2011\u2012]/g, "-")
+    .replace(/[′″‴™©®]/g, "");
+}
+
+// Whatever is still left that the voice cannot say (other alphabets, odd
+// symbols) is dropped, so it is never spelled out letter by letter.
+function dropUnspeakable(text){
+  return String(text).replace(/[^\p{Script=Latin}\p{N}\s.,;:!?'"’‘“”«»()\[\]{}\-—–…%$&@\/¡¿]/gu, " ");
+}
+
 function prepareWordsForKitten(words){
 
   const prepared = [];
 
   for(let i = 0; i < words.length; i++){
 
-    let word = String(words[i]).normalize("NFKC").replace(/­/g, "");
-    const prev = i > 0 ? String(words[i - 1]) : "";
-    const next = i + 1 < words.length ? String(words[i + 1]) : "";
+    let word = foldForEnglish(String(words[i])).normalize("NFKC").replace(/­/g, "");
+    const prev = i > 0 ? foldForEnglish(String(words[i - 1])).normalize("NFKC") : "";
+    const next = i + 1 < words.length ? foldForEnglish(String(words[i + 1])).normalize("NFKC") : "";
 
     const trailMatch = word.match(/[.,;:!?)"”’]+$/);
     const trailing = trailMatch ? trailMatch[0] : "";
@@ -13623,8 +13675,9 @@ function prepareWordsForKitten(words){
       .replace(/\.{3,}|…+/g, "…")
       .replace(/!{2,}/g, "!")
       .replace(/\?{2,}/g, "?")
-      .replace(/\s+/g, " ")
-      .trim();
+      ;
+
+    word = dropUnspeakable(word).replace(/\s+/g, " ").trim();
 
     prepared.push(word);
   }
@@ -14608,6 +14661,10 @@ async function generatePiperChunk(voice, text, speed){
 // Decides, once per line, which language each part is read in.
 function planUnitLanguages(text, voice){
 
+  if(!LANGUAGE_VOICES_ENABLED){
+    return { baseLang: "en", voiced: new Set() };
+  }
+
   const words = String(text).split(/\s+/).filter(Boolean);
   let baseLang = String(voice).startsWith("piper:") ? String(voice).slice(6) : "en";
 
@@ -14695,7 +14752,7 @@ function splitTextForKitten(text, baseLang, voiced){
         word = TRANSLITERATORS[script](rawWord);
         lang = baseLang;
       }else{
-        lang = script;
+        lang = LANGUAGE_VOICES_ENABLED ? script : baseLang;
       }
     }else if(/\p{L}/u.test(rawWord)){
       lang = baseLang;
@@ -14882,6 +14939,10 @@ let kokoroPrefetch = null;
 const kokoroJobSets = new Set();
 
 function startKokoroPieceJobs(text, voice, rate){
+
+  if(!LANGUAGE_VOICES_ENABLED && String(voice).startsWith("piper:")){
+    voice = builtInVoices()[0].id;
+  }
 
   const plan = planUnitLanguages(text, voice);
   const pieces = splitTextForKitten(text, plan.baseLang, plan.voiced);
@@ -15673,7 +15734,7 @@ async function speakUnitWithKokoro(unit, generation){
     // behind (or the short 6s default) to judge a load that can
     // legitimately take much longer, and would fire a pointless
     // restart in the middle of it.
-    const baseIsLanguageVoice = String(kokoroVoiceName).startsWith("piper:");
+    const baseIsLanguageVoice = LANGUAGE_VOICES_ENABLED && String(kokoroVoiceName).startsWith("piper:");
     const needsFreshLoad = !baseIsLanguageVoice && kokoroLoadState !== "ready";
 
     reading.stallAllowanceMs = needsFreshLoad ? 120000
