@@ -12414,13 +12414,33 @@ function updateMediaSessionMetadata(){
 
     const totalPages = pdfDoc ? pdfDoc.numPages : reading.pageNumber;
 
+    // The paper's own name, the site's icon, and the page count (never a
+    // time or a position bar - no position is ever reported).
+    const paperName = (paper && paper.title) || (title && title !== "PDF" ? title : "") || "Reading Aloud";
+
+    let iconUrl = "";
+    try{
+      const iconLink = document.querySelector('link[rel~="icon"]');
+      iconUrl = iconLink ? new URL(iconLink.getAttribute("href"), location.href).href : "";
+    }catch{}
+
+    const artwork = [];
+
+    if(iconUrl){
+      artwork.push(
+        { src: iconUrl, sizes: "96x96", type: "image/png" },
+        { src: iconUrl, sizes: "192x192", type: "image/png" },
+        { src: iconUrl, sizes: "512x512", type: "image/png" }
+      );
+    }
+
+    artwork.push({ src: MEDIA_SESSION_ARTWORK_URI, sizes: "512x512", type: "image/svg+xml" });
+
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: document.title || "Reading Aloud",
+      title: paperName,
       artist: `Page ${reading.pageNumber} of ${totalPages}`,
-      album: "Read Aloud",
-      artwork: [
-        { src: MEDIA_SESSION_ARTWORK_URI, sizes: "512x512", type: "image/svg+xml" }
-      ]
+      album: "Lanthano Research",
+      artwork
     });
 
   }catch(error){
