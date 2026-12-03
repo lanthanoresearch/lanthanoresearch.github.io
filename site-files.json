@@ -1,6 +1,6 @@
 {
  "count": 331,
- "totalBytes": 323492286,
+ "totalBytes": 323506878,
  "files": [
   {
    "path": "1 Thessalonians Original Text.png",
@@ -349,8 +349,8 @@
   },
   {
    "path": "covers/case_against_jehovah.png",
-   "size": 856433,
-   "hash": "f5c4db530073de40"
+   "size": 856420,
+   "hash": "9ed509a470e9e05b"
   },
   {
    "path": "covers/corrupt_versions.png",
@@ -934,8 +934,8 @@
   },
   {
    "path": "page-counts.json",
-   "size": 616,
-   "hash": "209fb00b5906e507"
+   "size": 617,
+   "hash": "b222094d84aef7b6"
   },
   {
    "path": "pdf-compat.js",
@@ -954,8 +954,8 @@
   },
   {
    "path": "pdf.html",
-   "size": 592805,
-   "hash": "8a8c52eaca95d6be"
+   "size": 596429,
+   "hash": "4069b23ea786e407"
   },
   {
    "path": "pdfjs/build/pdf.mjs",
@@ -1139,8 +1139,8 @@
   },
   {
    "path": "search-index.json",
-   "size": 1044260,
-   "hash": "af511e6c80bf9628"
+   "size": 1055240,
+   "hash": "c7a66453b1aaaa0d"
   },
   {
    "path": "Seasons.png",
