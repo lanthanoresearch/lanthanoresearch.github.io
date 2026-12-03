@@ -13338,7 +13338,7 @@ function loadKokoroTTS(){
 }
 
 // ---- Generation -----------------------------------------------------
-async function generateKokoroAudio(text, voiceName, speed){
+async function generateKittenChunk(text, voiceName, speed){
 
   return withTimeout((async () => {
 
@@ -13441,6 +13441,183 @@ async function generateKokoroAudio(text, voiceName, speed){
     return { data: trimmed, sampleRate: 24000 };
 
   })(), KOKORO_GENERATE_TIMEOUT_MS, "Kitten TTS generation timed out.");
+}
+
+// ---- Making the built-in voice sound good ----------------------------
+//
+// The model is small and does its best work on ONE SENTENCE at a time:
+// handed a whole paragraph it rushes, flattens and gets buzzy. So a
+// paragraph is cut at the same sentence ends the page already uses for
+// its pauses, each piece is voiced on its own, softened at the edges,
+// and joined with natural-length silences. The finished clip is then
+// levelled so every sentence and every paragraph is the same loudness.
+
+const KITTEN_CHUNK_TARGET = 170;
+const KITTEN_CHUNK_MAX = 240;
+const KITTEN_CHUNK_MIN = 28;
+
+function splitTextForKitten(text){
+
+  const words = String(text).replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  const pieces = [];
+  let current = [];
+  let length = 0;
+
+  const flush = endedSentence => {
+    if(current.length){
+      pieces.push({ text: current.join(" "), sentenceEnd: endedSentence });
+    }
+    current = [];
+    length = 0;
+  };
+
+  for(const word of words){
+
+    current.push(word);
+    length += word.length + 1;
+
+    const sentenceEnd = endsSentence(word);
+    const minorEnd = endsWithMinorPause(word);
+
+    if(sentenceEnd && length >= KITTEN_CHUNK_MIN){
+      // Close the sentence, unless it is short and the next one can share the chunk.
+      if(length >= KITTEN_CHUNK_TARGET * 0.6){
+        flush(true);
+      }
+    }else if(minorEnd && length >= KITTEN_CHUNK_TARGET){
+      flush(false);
+    }else if(length >= KITTEN_CHUNK_MAX){
+      flush(false);
+    }
+  }
+
+  flush(true);
+
+  // A tiny leftover sounds odd on its own - fold it into its neighbour.
+  for(let i = pieces.length - 1; i > 0; i--){
+    if(pieces[i].text.length < KITTEN_CHUNK_MIN){
+      pieces[i - 1] = { text: pieces[i - 1].text + " " + pieces[i].text, sentenceEnd: pieces[i].sentenceEnd };
+      pieces.splice(i, 1);
+    }
+  }
+
+  return pieces;
+}
+
+// Gentle 2-pole low-pass (about 7 kHz) to take the hiss and edge off.
+function softenKittenAudio(samples, sampleRate){
+
+  const cutoff = 7000;
+  const q = 0.707;
+  const w0 = 2 * Math.PI * cutoff / sampleRate;
+  const alpha = Math.sin(w0) / (2 * q);
+  const cosw = Math.cos(w0);
+
+  const b0 = (1 - cosw) / 2, b1 = 1 - cosw, b2 = (1 - cosw) / 2;
+  const a0 = 1 + alpha, a1 = -2 * cosw, a2 = 1 - alpha;
+
+  const out = new Float32Array(samples.length);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+
+  for(let i = 0; i < samples.length; i++){
+    const x0 = samples[i];
+    const y0 = (b0 / a0) * x0 + (b1 / a0) * x1 + (b2 / a0) * x2 - (a1 / a0) * y1 - (a2 / a0) * y2;
+    out[i] = y0;
+    x2 = x1; x1 = x0; y2 = y1; y1 = y0;
+  }
+
+  // Short fades so a sentence never starts or stops with a click.
+  const fadeIn = Math.min(out.length >> 1, Math.round(sampleRate * 0.006));
+  const fadeOut = Math.min(out.length >> 1, Math.round(sampleRate * 0.015));
+
+  for(let i = 0; i < fadeIn; i++){
+    out[i] *= i / fadeIn;
+  }
+  for(let i = 0; i < fadeOut; i++){
+    out[out.length - 1 - i] *= i / fadeOut;
+  }
+
+  return out;
+}
+
+function levelKittenAudio(samples){
+
+  let peak = 0;
+  let energy = 0;
+  let counted = 0;
+
+  for(let i = 0; i < samples.length; i++){
+    const v = Math.abs(samples[i]);
+    if(v > peak){
+      peak = v;
+    }
+    if(v > 0.01){
+      energy += v * v;
+      counted++;
+    }
+  }
+
+  if(!peak || !counted){
+    return samples;
+  }
+
+  const rms = Math.sqrt(energy / counted);
+  let gain = 0.16 / rms;
+  gain = Math.min(gain, 0.9 / peak);
+  gain = Math.max(0.4, Math.min(3, gain));
+
+  for(let i = 0; i < samples.length; i++){
+    samples[i] *= gain;
+  }
+
+  return samples;
+}
+
+async function generateKokoroAudio(text, voiceName, speed){
+
+  const pieces = splitTextForKitten(text);
+
+  if(!pieces.length){
+    throw new Error("There was no text to read.");
+  }
+
+  const rate = Math.max(0.5, speed || 1);
+  const rendered = [];
+  let sampleRate = 24000;
+
+  for(const piece of pieces){
+
+    const result = await generateKittenChunk(piece.text, voiceName, speed);
+
+    sampleRate = result.sampleRate;
+
+    rendered.push({
+      samples: softenKittenAudio(result.data, result.sampleRate),
+      gapSeconds: (piece.sentenceEnd ? 0.28 : 0.14) / rate
+    });
+  }
+
+  let total = 0;
+
+  rendered.forEach((item, index) => {
+    total += item.samples.length;
+    if(index < rendered.length - 1){
+      total += Math.round(item.gapSeconds * sampleRate);
+    }
+  });
+
+  const joined = new Float32Array(total);
+  let position = 0;
+
+  rendered.forEach((item, index) => {
+    joined.set(item.samples, position);
+    position += item.samples.length;
+    if(index < rendered.length - 1){
+      position += Math.round(item.gapSeconds * sampleRate);
+    }
+  });
+
+  return { data: levelKittenAudio(joined), sampleRate };
 }
 
 // Holds at most one in-flight (or already-finished) generation for
@@ -13611,6 +13788,7 @@ function getKokoroAudioElement(){
 let kokoroAudioCtx = null;
 let kokoroWebSource = null;
 let kokoroPreferWebAudio = false;
+let kokoroPlayId = 0;
 
 function getKokoroAudioContext(){
   const AudioCtor = window.AudioContext || window.webkitAudioContext;
@@ -13621,55 +13799,6 @@ function getKokoroAudioContext(){
     kokoroAudioCtx = new AudioCtor();
   }
   return kokoroAudioCtx;
-}
-
-function playKokoroViaWebAudio(data, sampleRate, onEnded, onFailure){
-
-  try{
-
-    const ctx = getKokoroAudioContext();
-
-    const begin = () => {
-
-      try{
-
-        const buffer = ctx.createBuffer(1, data.length, sampleRate);
-        buffer.copyToChannel(data instanceof Float32Array ? data : Float32Array.from(data), 0);
-
-        const node = ctx.createBufferSource();
-        node.buffer = buffer;
-        node.connect(ctx.destination);
-
-        let finished = false;
-
-        node.onended = () => {
-          if(finished){
-            return;
-          }
-          finished = true;
-          if(kokoroWebSource === node){
-            kokoroWebSource = null;
-          }
-          onEnded();
-        };
-
-        kokoroWebSource = node;
-        node.start();
-
-      }catch(error){
-        onFailure(error);
-      }
-    };
-
-    if(ctx.state === "suspended"){
-      ctx.resume().then(begin, onFailure);
-    }else{
-      begin();
-    }
-
-  }catch(error){
-    onFailure(error);
-  }
 }
 
 function stopKokoroWebAudio(){
@@ -13697,6 +13826,24 @@ function revokeKokoroAudioUrl(){
 // tied to a genuine tap as possible, before any async model
 // loading/generation ever has a chance to put real distance between
 // the gesture and the first actual play() call.
+function unlockKokoroAudioOnGesture(){
+
+  if(!neuralVoiceEnabled && !deviceNeedsOwnVoice()){
+    return;
+  }
+
+  try{
+    const ctx = getKokoroAudioContext();
+    if(ctx.state !== "running"){
+      ctx.resume().catch(() => {});
+    }
+  }catch{}
+}
+
+for(const gestureName of ["pointerdown", "touchend", "click", "keydown"]){
+  document.addEventListener(gestureName, unlockKokoroAudioOnGesture, { capture: true, passive: true });
+}
+
 function primeKokoroAudioForAutoplay(){
 
   if(!neuralVoiceEnabled && !deviceNeedsOwnVoice()){
@@ -13757,92 +13904,209 @@ function playKokoroPcm(data, sampleRate, onEnded, onFailure){
     return null;
   }
 
-  if(kokoroPreferWebAudio){
-    revokeKokoroAudioUrl();
-    try{ if(kokoroActiveSource){ kokoroActiveSource.onended = null; kokoroActiveSource.onerror = null; kokoroActiveSource.pause(); } }catch{}
-    playKokoroViaWebAudio(data, sampleRate, onEnded, onFailure);
-    return null;
-  }
+  // Every clip gets an id; stopping anything bumps the counter, which
+  // quietly cancels whatever this clip still had pending.
+  const playId = ++kokoroPlayId;
 
-  const blob = pcmToWavBlob(data, sampleRate);
-  const url = URL.createObjectURL(blob);
+  let finished = false;
+  let wavUrl = null;
+  const reasons = [];
 
-  const audioEl = getKokoroAudioElement();
+  const alive = () => !finished && playId === kokoroPlayId;
 
-  // Whatever the PREVIOUS unit's blob was, it's being replaced right
-  // now - revoke it here rather than only ever on that previous
-  // unit's own "ended"/"error", which is exactly the gap that used
-  // to leak one of these every time a unit was cut short instead of
-  // finishing naturally.
-  revokeKokoroAudioUrl();
-  kokoroAudioObjectUrl = url;
-
-  let settled = false;
-
-  audioEl.onended = null;
-  audioEl.onerror = null;
-  audioEl.src = url;
-
-  audioEl.onended = () => {
-    if(settled){
+  const done = () => {
+    if(!alive()){
       return;
     }
-    settled = true;
+    finished = true;
     onEnded();
   };
 
-  audioEl.onerror = () => {
-    if(settled){
+  const giveUp = () => {
+    if(!alive()){
       return;
     }
-    settled = true;
-
-    const mediaError = audioEl.error;
-    const detail = mediaError ? " (code " + mediaError.code + (mediaError.message ? ": " + mediaError.message : "") + ")" : "";
-
-    console.warn("Read Aloud: Kokoro audio element playback failed" + detail + " - trying Web Audio.");
-
-    kokoroPreferWebAudio = true;
-    revokeKokoroAudioUrl();
-    try{ audioEl.onended = null; audioEl.onerror = null; audioEl.pause(); }catch{}
-
-    playKokoroViaWebAudio(data, sampleRate, onEnded, webError => {
-      onFailure(new Error("Audio playback failed" + detail + (webError && webError.message ? "; " + webError.message : "")));
-    });
+    finished = true;
+    onFailure(new Error("Audio couldn't start: " + (reasons.join("; ") || "unknown reason")));
   };
 
-  // Kokoro playback needs to keep going even if the tab loses focus
-  // or the screen locks - the whole point of this section - and a
-  // background tab can't always be trusted to run a play() promise
-  // through cleanly on the first attempt on every browser. This
-  // doesn't change anything about the audible result; it's a purely
-  // defensive attempt to actually start.
+  // Two ways to play the same samples; if one refuses, the other gets
+  // a go, and the pair is tried twice (a short wait in between) before
+  // this gives up. Whichever worked last is tried first next time.
+  const order = kokoroPreferWebAudio ? ["web", "element"] : ["element", "web"];
+  let attempt = 0;
+
+  const tryNext = () => {
+
+    if(!alive()){
+      return;
+    }
+
+    if(attempt >= order.length * 2){
+      giveUp();
+      return;
+    }
+
+    const way = order[attempt % order.length];
+    const second = attempt >= order.length;
+    attempt++;
+
+    let moved = false;
+
+    const failed = why => {
+      if(moved || !alive()){
+        return;
+      }
+      moved = true;
+      reasons.push(way + ": " + why);
+      stopKokoroWebAudio();
+      detachKokoroElement();
+      kokoroPreferWebAudio = (way === "element");
+      setTimeout(tryNext, second || attempt % order.length === 0 ? 400 : 0);
+    };
+
+    if(way === "element"){
+      startKokoroElement(data, sampleRate, alive, done, failed, url => { wavUrl = url; });
+    }else{
+      startKokoroWebAudio(data, sampleRate, alive, done, failed);
+    }
+  };
+
+  tryNext();
+
+  return null;
+}
+
+function detachKokoroElement(){
+  if(kokoroActiveSource){
+    try{
+      kokoroActiveSource.onended = null;
+      kokoroActiveSource.onerror = null;
+      kokoroActiveSource.onplaying = null;
+      kokoroActiveSource.pause();
+    }catch{}
+  }
+  revokeKokoroAudioUrl();
+}
+
+function startKokoroElement(data, sampleRate, alive, done, failed, rememberUrl){
+
+  const audioEl = getKokoroAudioElement();
+
+  detachKokoroElement();
+
+  const url = URL.createObjectURL(pcmToWavBlob(data, sampleRate));
+  kokoroAudioObjectUrl = url;
+  rememberUrl(url);
+
+  let started = false;
+
+  const startTimer = setTimeout(() => {
+    if(!started){
+      failed("the player never started");
+    }
+  }, 4000);
+
+  audioEl.onplaying = () => {
+    started = true;
+    clearTimeout(startTimer);
+  };
+
+  audioEl.onended = () => {
+    clearTimeout(startTimer);
+    done();
+  };
+
+  audioEl.onerror = () => {
+    clearTimeout(startTimer);
+    const mediaError = audioEl.error;
+    failed("player error" + (mediaError ? " code " + mediaError.code + (mediaError.message ? " (" + mediaError.message + ")" : "") : ""));
+  };
+
+  audioEl.src = url;
+
   const playResult = audioEl.play();
 
   if(playResult && typeof playResult.catch === "function"){
     playResult.catch(error => {
-      if(settled){
+      // Stopped or replaced on purpose (pause, skip, next clip): not a failure.
+      if(!alive() || (error && error.name === "AbortError") || kokoroAudioObjectUrl !== url){
         return;
       }
-      // Stopped or replaced on purpose (pause, skip, next unit): not a failure.
-      if((error && error.name === "AbortError") || kokoroAudioObjectUrl !== url){
-        settled = true;
-        return;
-      }
-      settled = true;
-      console.warn("Read Aloud: Kokoro audio element couldn't start:", error, "- trying Web Audio.");
-
-      kokoroPreferWebAudio = true;
-      revokeKokoroAudioUrl();
-      try{ audioEl.onended = null; audioEl.onerror = null; audioEl.pause(); }catch{}
-
-      playKokoroViaWebAudio(data, sampleRate, onEnded, webError => {
-        onFailure(new Error("Audio couldn't start: " + ((error && error.message) || error) + (webError && webError.message ? "; " + webError.message : "")));
-      });
+      clearTimeout(startTimer);
+      failed(((error && error.name) || "error") + (error && error.message ? " (" + error.message + ")" : ""));
     });
   }
+}
 
-  return audioEl;
+function startKokoroWebAudio(data, sampleRate, alive, done, failed){
+
+  let ctx;
+
+  try{
+    ctx = getKokoroAudioContext();
+  }catch(error){
+    failed(error.message || "not available");
+    return;
+  }
+
+  const begin = () => {
+
+    if(!alive()){
+      return;
+    }
+
+    if(ctx.state !== "running"){
+      failed("blocked (" + ctx.state + ")");
+      return;
+    }
+
+    try{
+
+      const buffer = ctx.createBuffer(1, data.length, sampleRate);
+      buffer.copyToChannel(data instanceof Float32Array ? data : Float32Array.from(data), 0);
+
+      const node = ctx.createBufferSource();
+      node.buffer = buffer;
+      node.connect(ctx.destination);
+
+      node.onended = () => {
+        if(kokoroWebSource === node){
+          kokoroWebSource = null;
+        }
+        done();
+      };
+
+      kokoroWebSource = node;
+      node.start();
+
+    }catch(error){
+      failed(((error && error.name) || "error") + (error && error.message ? " (" + error.message + ")" : ""));
+    }
+  };
+
+  if(ctx.state === "running"){
+    begin();
+    return;
+  }
+
+  let waited = false;
+  const waitTimer = setTimeout(() => {
+    waited = true;
+    begin();
+  }, 1500);
+
+  ctx.resume().then(() => {
+    if(!waited){
+      clearTimeout(waitTimer);
+      begin();
+    }
+  }, error => {
+    clearTimeout(waitTimer);
+    if(!waited){
+      failed(((error && error.name) || "error") + (error && error.message ? " (" + error.message + ")" : ""));
+    }
+  });
 }
 
 // Stops whatever Kokoro is currently doing (loading, generating, or
@@ -13855,6 +14119,7 @@ function playKokoroPcm(data, sampleRate, onEnded, onFailure){
 // only pauses it and frees whatever blob URL it was currently
 // holding.
 function stopKokoroAudioQuietly(){
+  kokoroPlayId++;
   stopKokoroWebAudio();
   if(kokoroActiveSource){
     try{
