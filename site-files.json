@@ -1,6 +1,6 @@
 {
  "count": 331,
- "totalBytes": 323506878,
+ "totalBytes": 323512783,
  "files": [
   {
    "path": "1 Thessalonians Original Text.png",
@@ -954,8 +954,8 @@
   },
   {
    "path": "pdf.html",
-   "size": 596429,
-   "hash": "4069b23ea786e407"
+   "size": 602334,
+   "hash": "61ca8ed56047229e"
   },
   {
    "path": "pdfjs/build/pdf.mjs",
