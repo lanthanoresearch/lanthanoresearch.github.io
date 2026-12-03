@@ -7250,6 +7250,7 @@ let builtInWanted = false;      // the saved choice was a built-in voice
 // instead of guessed at.
 const voiceLogLines = [];
 const voiceLogStart = Date.now();
+try{ window.readAloudVoiceLog = voiceLogLines; }catch{}
 
 function voiceLog(text){
   voiceLogLines.push(((Date.now() - voiceLogStart) / 1000).toFixed(1) + "s  " + text);
@@ -12917,7 +12918,7 @@ const kittenPackReady = (async () => {
 // identical IDs for identical input by construction rather than by
 // careful transcription. Verified against real Python output.
 const KITTEN_PAD = "$";
-const KITTEN_PUNCTUATION = ';:,.!?¡¿—…"«»"" ';
+const KITTEN_PUNCTUATION = ';:,.!?\u00a1\u00bf\u2014\u2026"\u00ab\u00bb\u201c\u201d ';
 const KITTEN_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const KITTEN_LETTERS_IPA = "ɑɐɒæɓʙβɔɕçɗɖðʤəɘɚɛɜɝɞɟʄɡɠɢʛɦɧħɥʜɨɪʝɭɬɫɮʟɱɯɰŋɳɲɴøɵɸθœɶʘɹɺɾɻʀʁɽʂʃʈʧʉʊʋⱱʌɣɤʍχʎʏʑʐʒʔʡʕʢǀǁǂǃˈˌːˑʼʴʰʱʲʷˠˤ˞↓↑→↗↘'̩'ᵻ";
 
@@ -13457,59 +13458,229 @@ function loadKokoroTTS(){
 }
 
 // ---- Generation -----------------------------------------------------
-// The model was trained on speech where the commas, full stops and
-// question marks are still there - they are what makes it pause and
-// rise and fall. The phonemizer drops them, so the text is cut at the
-// punctuation, only the words are phonemized, and the punctuation is
-// put straight back between them.
-const KITTEN_PUNCTUATION_SPLIT = /(\s*[;:,.!?¡¿—…"«»\u201c\u201d(){}\[\]]+\s*)/g;
+// Spoken-form rules, applied word by word so every word stays tied to
+// its place in the original text (that is what lets the highlight follow
+// the real timing). They make the built-in voice say things the way the
+// device voices do: symbols that are not meant to be read are skipped,
+// references and ranges are spoken naturally.
+function prepareWordsForKitten(words){
 
-async function phonemizeKeepingPunctuation(text, phonemize){
+  const prepared = [];
 
-  const parts = text.split(KITTEN_PUNCTUATION_SPLIT).filter(part => part !== "");
-  const out = [];
+  for(let i = 0; i < words.length; i++){
 
-  for(const part of parts){
+    let word = String(words[i]).normalize("NFKC").replace(/­/g, "");
+    const prev = i > 0 ? String(words[i - 1]) : "";
+    const next = i + 1 < words.length ? String(words[i + 1]) : "";
 
-    if(/^\s*[;:,.!?¡¿—…"«»\u201c\u201d(){}\[\]]+\s*$/.test(part)){
-      // Brackets are only read as a little pause; the rest goes in as it is.
-      out.push(part.replace(/[(){}\[\]]+/g, ",").replace(/\s+/g, " ") + (/\s$/.test(part) || !/[;:,.!?¡¿—…(){}\[\]]/.test(part) ? "" : " "));
+    const trailMatch = word.match(/[.,;:!?)"”’]+$/);
+    const trailing = trailMatch ? trailMatch[0] : "";
+    const core = trailing ? word.slice(0, word.length - trailing.length) : word;
+    const lower = core.toLowerCase();
+    const nextCapital = !next || /^[("“‘]*[A-Z0-9]/.test(next);
+
+    // Web addresses are not read out letter by letter.
+    if(/^\(?(https?:\/\/|www\.)/i.test(core)){
+      prepared.push("link" + trailing);
       continue;
     }
 
-    if(!/[\p{L}\p{N}]/u.test(part)){
+    // Bible-style references: "Psalm 48:2", "Revelation 20:7-9".
+    const verse = core.match(/^([("“]*)(\d{1,3}):(\d{1,3})(?:[-–—](\d{1,3}))?$/);
+    if(verse && /^[("“]*[A-Z][a-z]+$/.test(prev) && !/^(am|pm|a\.m\.|p\.m\.)\b/i.test(next)){
+      prepared.push(verse[1] + verse[2] + ", verse " + verse[3] + (verse[4] ? " to " + verse[4] : "") + trailing);
       continue;
     }
 
-    const phonemized = await phonemize(part);
-    out.push(Array.isArray(phonemized) ? phonemized.join(" ") : String(phonemized));
+    // Number ranges: "7-9" is "7 to 9".
+    const range = core.match(/^(\d+)[-–—](\d+)$/);
+    if(range){
+      prepared.push(range[1] + " to " + range[2] + trailing);
+      continue;
+    }
+
+    const abbreviations = {
+      "e.g.": "for example,", "i.e.": "that is,", "vs.": "versus", "vs": "versus",
+      "dr.": "Doctor", "mr.": "Mister", "mrs.": "Missus", "ms.": "Miz", "prof.": "Professor",
+      "no.": /^\d/.test(next) ? "number" : null, "approx.": "approximately", "cf.": "compare"
+    };
+
+    const lowerWithDot = (core + (trailing.startsWith(".") ? "." : "")).toLowerCase();
+
+    if(lower === "etc" && trailing.startsWith(".")){
+      prepared.push("et cetera" + (nextCapital ? "." : ""));
+      continue;
+    }
+
+    if(/^figs?$/.test(lower) && trailing.startsWith(".") && /^\d/.test(next)){
+      prepared.push(lower === "fig" ? "Figure" : "Figures");
+      continue;
+    }
+
+    if(/^eqs?$/.test(lower) && trailing.startsWith(".") && /^\d/.test(next)){
+      prepared.push(lower === "eq" ? "Equation" : "Equations");
+      continue;
+    }
+
+    if(lower === "al" && trailing.startsWith(".") && /^et$/i.test(prev)){
+      prepared.push("al" + (nextCapital ? "." : ""));
+      continue;
+    }
+
+    if(Object.prototype.hasOwnProperty.call(abbreviations, lowerWithDot) && abbreviations[lowerWithDot]){
+      prepared.push(abbreviations[lowerWithDot] + trailing.replace(/^\./, ""));
+      continue;
+    }
+
+    if(core === "&"){ prepared.push("and" + trailing); continue; }
+    if(core === "+"){ prepared.push("plus" + trailing); continue; }
+    if(core === "="){ prepared.push("equals" + trailing); continue; }
+
+    word = word
+      .replace(/[→←↑↓↔⇒⇐]/g, ", ")
+      .replace(/[*_~^|\\`<>•●▪◦■□▶►◆◇★☆†‡§¶©®™#]/g, " ")
+      .replace(/(?<!\d)\/|\/(?!\d)/g, " ")
+      .replace(/\.{3,}|…+/g, "…")
+      .replace(/!{2,}/g, "!")
+      .replace(/\?{2,}/g, "?")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    prepared.push(word);
   }
 
-  return out.join("").replace(/\s+([;:,.!?…])/g, "$1").replace(/\s+/g, " ").trim();
+  return prepared;
 }
 
-// Spoken-form fixes for things a PDF is full of and the phonemizer
-// reads badly (the device voices already handle these).
-function prepareTextForKitten(text){
+const KITTEN_EDGE_LEAD = /^[;:,.!?¡¿—…"«»“”(){}\[\]]+/;
+const KITTEN_EDGE_TRAIL = /[;:,.!?¡¿—…"«»“”(){}\[\]]+$/;
 
-  return String(text)
-    .normalize("NFKC")
-    .replace(/\u00ad/g, "")
-    .replace(/\be\.g\.,?/gi, "for example,")
-    .replace(/\bi\.e\.,?/gi, "that is,")
-    .replace(/\bet al\./gi, "et al")
-    .replace(/\bFigs?\.\s*(?=\d)/g, "Figure ")
-    .replace(/\bEqs?\.\s*(?=\d)/g, "Equation ")
-    .replace(/\bvs\.?(?=\s)/gi, "versus")
-    .replace(/\betc\./gi, "et cetera")
-    .replace(/\bDr\./g, "Doctor")
-    .replace(/\bMr\./g, "Mister")
-    .replace(/\bMrs\./g, "Missus")
-    .replace(/\bProf\./g, "Professor")
-    .replace(/&/g, " and ")
-    .replace(/https?:\/\/\S+/gi, " link ")
-    .replace(/\s+/g, " ")
-    .trim();
+// Turns the words of one piece into the model's tokens, and records the
+// token each ORIGINAL word starts at. Punctuation is kept (it is what makes
+// the voice pause and change pitch), but only at the edges of a word, so
+// "3.5", "1,000" and "U.S." stay whole and are read properly.
+async function buildKittenTokens(origWords, phonemize){
+
+  const prepared = prepareWordsForKitten(origWords);
+  const SPACE = KITTEN_VOCAB.get(" ");
+
+  const items = [];
+
+  prepared.forEach((text, from) => {
+    for(const word of String(text).split(" ").filter(Boolean)){
+      const lead = (word.match(KITTEN_EDGE_LEAD) || [""])[0];
+      const rest = word.slice(lead.length);
+      const trail = rest ? (rest.match(KITTEN_EDGE_TRAIL) || [""])[0] : "";
+      const core = rest.slice(0, rest.length - trail.length);
+
+      for(const ch of lead){ items.push({ kind: "p", text: ch, from }); }
+      if(core){ items.push({ kind: "w", text: core, from }); }
+      for(const ch of trail){ items.push({ kind: "p", text: ch, from }); }
+    }
+  });
+
+  // Like the original, make sure the piece ends with punctuation.
+  const lastItem = items[items.length - 1];
+  if(lastItem && !(lastItem.kind === "p" && /[.!?,;:…]/.test(lastItem.text))){
+    items.push({ kind: "p", text: ",", from: lastItem.from });
+  }
+
+  const tokens = [];
+  const wordTok = new Array(origWords.length).fill(-1);
+
+  const pushBasic = str => {
+    if(tokens.length){
+      tokens.push(SPACE);
+    }
+    const start = tokens.length;
+    for(const code of kittenTextCleanerEncode(str)){
+      tokens.push(code);
+    }
+    return start;
+  };
+
+  let i = 0;
+
+  while(i < items.length){
+
+    const item = items[i];
+
+    if(item.kind === "p"){
+      const start = pushBasic(/[(){}\[\]]/.test(item.text) ? "," : item.text);
+      if(wordTok[item.from] < 0){
+        wordTok[item.from] = start;
+      }
+      i++;
+      continue;
+    }
+
+    const group = [];
+    while(i < items.length && items[i].kind === "w"){
+      group.push(items[i]);
+      i++;
+    }
+
+    const partText = group.map(g => g.text).join(" ");
+    let phon = partText;
+
+    if(phonemize){
+      try{
+        const result = await phonemize(partText);
+        phon = (Array.isArray(result) ? result : [String(result)]).join(" ");
+      }catch(error){
+        console.warn("Read Aloud: phonemizing failed for a phrase, using the plain text:", error);
+      }
+    }
+
+    const partStart = tokens.length + (tokens.length ? 1 : 0);
+    const ranges = [];
+
+    for(const phonWord of phon.split(/\s+/).filter(Boolean)){
+      let first = -1;
+      for(const basic of kittenBasicTokenize(phonWord)){
+        const start = pushBasic(basic);
+        if(first < 0){
+          first = start;
+        }
+      }
+      if(first >= 0){
+        ranges.push(first);
+      }
+    }
+
+    const partEnd = tokens.length;
+
+    if(ranges.length === group.length){
+      group.forEach((g, k) => {
+        if(wordTok[g.from] < 0){
+          wordTok[g.from] = ranges[k];
+        }
+      });
+    }else{
+      const weights = group.map(g => Math.max(1, g.text.length));
+      const sum = weights.reduce((a, b) => a + b, 0);
+      let acc = 0;
+      group.forEach((g, k) => {
+        const start = partStart + Math.round((partEnd - partStart) * acc / sum);
+        acc += weights[k];
+        if(wordTok[g.from] < 0){
+          wordTok[g.from] = start;
+        }
+      });
+    }
+  }
+
+  // Words that were dropped (a symbol on its own) start where the next one does.
+  let carry = Math.max(0, tokens.length - 1);
+  for(let k = wordTok.length - 1; k >= 0; k--){
+    if(wordTok[k] < 0){
+      wordTok[k] = carry;
+    }else{
+      carry = wordTok[k];
+    }
+  }
+
+  return { tokens, wordTok };
 }
 
 async function generateKittenChunk(text, voiceName, speed){
@@ -13556,24 +13727,22 @@ async function generateKittenChunk(text, voiceName, speed){
     // spelling isn't a real substitute for actual IPA pronunciation,
     // so this will sound noticeably worse, but "worse" beats "no
     // audio and an instant fallback to the browser voice every time".
-    let phonemeText = text;
+    const origWords = String(text).split(" ").filter(Boolean);
+
+    let phonemize = null;
 
     try{
-      const { phonemize } = await loadKittenPhonemizer();
-      voiceLog("  turning text into sounds");
-      phonemeText = await phonemizeKeepingPunctuation(prepareTextForKitten(text), phonemize);
+      phonemize = (await loadKittenPhonemizer()).phonemize;
     }catch(error){
       console.warn("Read Aloud: Kitten TTS phonemizer failed to load - falling back to unphonemized text (pronunciation will suffer, but this keeps audio playing):", error);
     }
 
-    voiceLog("  phonemes: " + phonemeText.length + " characters");
-    const wordTokens = kittenBasicTokenize(phonemeText);
-    const joined = wordTokens.join(" ");
+    voiceLog("  turning text into sounds");
+    const built = await buildKittenTokens(origWords, phonemize);
 
-    const tokens = kittenTextCleanerEncode(joined);
+    const tokens = built.tokens;
+    const wordTok = built.wordTok.map(index => index + 1);
 
-    // Matches _prepare_inputs exactly: BOS token 0, then the real
-    // tokens, then token 10, then EOS token 0.
     tokens.unshift(0);
     tokens.push(10);
     tokens.push(0);
@@ -13618,7 +13787,41 @@ async function generateKittenChunk(text, voiceName, speed){
     const trimmedLength = Math.max(1, raw.length - 5000);
     const trimmed = raw.slice(0, trimmedLength);
 
-    return { data: trimmed, sampleRate: 24000 };
+    // The model also reports how long each token lasts. That is the real
+    // timing of every word, so the highlight can follow the actual speech.
+    let wordStarts = null;
+
+    try{
+
+      const durationTensor = results.duration || Object.values(results)[1];
+      const durations = durationTensor && durationTensor.data ? Array.from(durationTensor.data, Number) : null;
+
+      if(durations && durations.length === tokens.length && durations.every(d => Number.isFinite(d) && d >= 0)){
+
+        const cumulative = new Float64Array(durations.length + 1);
+        for(let k = 0; k < durations.length; k++){
+          cumulative[k + 1] = cumulative[k] + durations[k];
+        }
+
+        if(cumulative[durations.length] > 0){
+
+          const ratio = raw.length / cumulative[durations.length];
+          // Each unit of duration is one frame of the sound (600 samples at
+          // 24 kHz); the output can carry a little extra at the end.
+          const unit = (ratio > 560 && ratio < 680) ? 600 : ratio;
+
+          wordStarts = wordTok.map(index => cumulative[Math.min(index, durations.length)] * unit);
+          voiceLog("  timing: from the model (" + unit.toFixed(0) + " samples per step)");
+        }
+      }else{
+        voiceLog("  timing: estimated (the model's timing was not usable)");
+      }
+
+    }catch(error){
+      wordStarts = null;
+    }
+
+    return { data: trimmed, sampleRate: 24000, wordStarts };
 
   })(), KOKORO_GENERATE_TIMEOUT_MS, "Kitten TTS generation timed out.");
 }
@@ -13659,14 +13862,18 @@ function splitTextForKitten(text){
     const sentenceEnd = endsSentence(word);
     const minorEnd = endsWithMinorPause(word);
 
+    // The first piece is kept short so the sound starts sooner.
+    const target = pieces.length ? KITTEN_CHUNK_TARGET : 70;
+    const limit = pieces.length ? KITTEN_CHUNK_MAX : 140;
+
     if(sentenceEnd && length >= KITTEN_CHUNK_MIN){
       // Close the sentence, unless it is short and the next one can share the chunk.
-      if(length >= KITTEN_CHUNK_TARGET * 0.6){
+      if(length >= target * 0.6){
         flush(true);
       }
-    }else if(minorEnd && length >= KITTEN_CHUNK_TARGET){
+    }else if(minorEnd && length >= target){
       flush(false);
-    }else if(length >= KITTEN_CHUNK_MAX){
+    }else if(length >= limit){
       flush(false);
     }
   }
@@ -13857,14 +14064,35 @@ function startKokoroPieceJobs(text, voice, rate){
 
       voiceLog("  part " + (index + 1) + " done in " + ((Date.now() - startedAt) / 1000).toFixed(1) + "s, " + (result.data.length / result.sampleRate).toFixed(1) + "s of speech");
 
-      const speech = levelKittenAudio(softenKittenAudio(result.data, result.sampleRate));
+      // Cut the silence the model leaves at both ends (it adds up to a long
+      // pause between sentences otherwise) and keep a tiny natural margin.
+      const sr = result.sampleRate;
+      const source = result.data;
+      let peak = 0;
+      for(let k = 0; k < source.length; k++){
+        const v = Math.abs(source[k]);
+        if(v > peak){ peak = v; }
+      }
+      const floor = Math.max(0.004, peak * 0.03);
+      let first = 0;
+      while(first < source.length && Math.abs(source[first]) < floor){ first++; }
+      let last = source.length - 1;
+      while(last > first && Math.abs(source[last]) < floor){ last--; }
+      const lead = Math.max(0, first - Math.round(sr * 0.025));
+      const tail = Math.min(source.length, last + 1 + Math.round(sr * 0.06));
+
+      const speech = levelKittenAudio(softenKittenAudio(source.slice(lead, tail), sr));
       const isLast = index === pieces.length - 1;
-      const gapSamples = isLast ? 0 : Math.round(((piece.sentenceEnd ? 0.28 : 0.14) / Math.max(0.5, rate || 1)) * result.sampleRate);
+      const gapSamples = isLast ? 0 : Math.round(((piece.sentenceEnd ? 0.14 : 0.04) / Math.max(0.5, rate || 1)) * sr);
 
       const data = new Float32Array(speech.length + gapSamples);
       data.set(speech);
 
-      return { data, sampleRate: result.sampleRate, speechSamples: speech.length };
+      const startsMs = result.wordStarts
+        ? result.wordStarts.map(sample => Math.max(0, (sample - lead) / sr * 1000))
+        : null;
+
+      return { data, sampleRate: sr, speechSamples: speech.length, startsMs };
     });
 
     job.catch(() => {});
@@ -14013,6 +14241,8 @@ let kokoroAudioCtx = null;
 let kokoroWebSource = null;
 let kokoroPreferWebAudio = false;
 let kokoroPlayId = 0;
+// Where the current clip is, in milliseconds (null when nothing is playing).
+let kokoroClock = null;
 
 function getKokoroAudioContext(){
   const AudioCtor = window.AudioContext || window.webkitAudioContext;
@@ -14206,6 +14436,7 @@ function playKokoroPcm(data, sampleRate, onEnded, onFailure){
 }
 
 function detachKokoroElement(){
+  kokoroClock = null;
   if(kokoroActiveSource){
     try{
       kokoroActiveSource.onended = null;
@@ -14239,6 +14470,8 @@ function startKokoroElement(data, sampleRate, alive, done, failed, rememberUrl){
     started = true;
     clearTimeout(startTimer);
   };
+
+  kokoroClock = () => (started ? audioEl.currentTime * 1000 : null);
 
   audioEl.onended = () => {
     clearTimeout(startTimer);
@@ -14308,6 +14541,9 @@ function startKokoroWebAudio(data, sampleRate, alive, done, failed){
       kokoroWebSource = node;
       node.start();
 
+      const startedAt = ctx.currentTime;
+      kokoroClock = () => Math.max(0, (ctx.currentTime - startedAt - (ctx.outputLatency || 0)) * 1000);
+
     }catch(error){
       failed(((error && error.name) || "error") + (error && error.message ? " (" + error.message + ")" : ""));
     }
@@ -14348,6 +14584,7 @@ function startKokoroWebAudio(data, sampleRate, alive, done, failed){
 // holding.
 function stopKokoroAudioQuietly(){
   kokoroPlayId++;
+  kokoroClock = null;
   stopKokoroWebAudio();
   if(kokoroActiveSource){
     try{
@@ -14504,6 +14741,7 @@ async function speakUnitWithKokoro(unit, generation){
     cleanedUp = true;
     for(const id of wordTimeoutIds){
       clearTimeout(id);
+      clearInterval(id);
     }
   }
 
@@ -14624,38 +14862,73 @@ async function speakUnitWithKokoro(unit, generation){
       const speechMs = Math.max(1, (result.speechSamples / result.sampleRate) * 1000);
       voiceLog("playing part " + (index + 1) + "/" + jobSet.pieces.length + " (" + (speechMs / 1000).toFixed(1) + "s)");
 
-      const rawDurations = [];
+      const wordCount = lastWord - firstWord;
+      let startsMs = null;
 
-      for(let i = firstWord; i < lastWord; i++){
-        const wordChars = Math.max(1, wordMatches[i][0].length);
-        const base = activeTimingModel.msPerWord + activeTimingModel.msPerChar * wordChars;
-        const pause = sentenceEndFlags[i]
-          ? activeTimingModel.msPerSentenceEnd
-          : (minorPauseFlags[i] ? activeTimingModel.msPerMinorPause : 0);
-        rawDurations.push(base + pause);
+      if(result.startsMs && result.startsMs.length >= wordCount){
+        // The real timing reported by the model.
+        startsMs = result.startsMs.slice(0, wordCount);
+      }else{
+
+        // No usable timing from the model: estimate from word lengths.
+        const rawDurations = [];
+
+        for(let i = firstWord; i < lastWord; i++){
+          const wordChars = Math.max(1, wordMatches[i][0].length);
+          const base = activeTimingModel.msPerWord + activeTimingModel.msPerChar * wordChars;
+          const pause = sentenceEndFlags[i]
+            ? activeTimingModel.msPerSentenceEnd
+            : (minorPauseFlags[i] ? activeTimingModel.msPerMinorPause : 0);
+          rawDurations.push(base + pause);
+        }
+
+        const rawTotal = rawDurations.reduce((sum, ms) => sum + ms, 0) || 1;
+        const scale = speechMs / rawTotal;
+
+        startsMs = [];
+        let elapsedMs = 0;
+
+        for(let k = 0; k < rawDurations.length; k++){
+          startsMs.push(elapsedMs);
+          elapsedMs += rawDurations[k] * scale;
+        }
       }
-
-      const rawTotal = rawDurations.reduce((sum, ms) => sum + ms, 0) || 1;
-      const scale = speechMs / rawTotal;
 
       reading.stallAllowanceMs = Math.max(WATCHDOG_BASE_STALL_MS, (result.data.length / result.sampleRate) * 1000 * 1.5 + 3000);
 
-      let elapsedMs = 0;
+      // The highlight is driven by where the audio actually is, not by
+      // timers started at a guess - so it cannot drift, and it holds still
+      // if the sound stalls.
+      let nextWord = 0;
 
-      for(let i = firstWord; i < lastWord; i++){
+      const clockTimer = setInterval(() => {
 
-        const fireCharIndex = wordMatches[i].index;
-        const fireLength = wordMatches[i][0].length;
-        const fireDelay = elapsedMs;
+        if(token !== reading.currentToken){
+          clearInterval(clockTimer);
+          return;
+        }
 
-        wordTimeoutIds.push(setTimeout(() => {
-          if(token === reading.currentToken){
-            moveToWord(fireCharIndex, fireLength);
-          }
-        }, fireDelay));
+        const now = kokoroClock ? kokoroClock() : null;
 
-        elapsedMs += rawDurations[i - firstWord] * scale;
-      }
+        if(now === null || now === undefined){
+          return;
+        }
+
+        let reached = -1;
+
+        while(reached + 1 < startsMs.length && startsMs[reached + 1] <= now + 40){
+          reached++;
+        }
+
+        if(reached >= nextWord){
+          nextWord = reached + 1;
+          const i = firstWord + reached;
+          moveToWord(wordMatches[i].index, wordMatches[i][0].length);
+        }
+
+      }, 30);
+
+      wordTimeoutIds.push(clockTimer);
 
       noteReadingProgress();
 
@@ -14665,6 +14938,8 @@ async function speakUnitWithKokoro(unit, generation){
           resolve("failed");
         });
       });
+
+      clearInterval(clockTimer);
 
       if(outcome !== "ended" || token !== reading.currentToken){
         return;
