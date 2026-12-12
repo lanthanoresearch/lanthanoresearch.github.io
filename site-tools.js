@@ -2893,39 +2893,31 @@ var QUOTE = "Fear not the man who has read a thousand books, but fear the man wh
 var AUTHOR = "Unnamed";
 
 var CSS = [
-  ".lt-quote{box-sizing:border-box;width:100%;max-width:900px;margin:0 auto 50px;padding:40px 30px 32px;position:relative;text-align:center;",
-  "background:#181818;border:1px solid #333;border-radius:16px;}",
-  ".lt-quote:after{content:'';position:absolute;top:7px;right:7px;bottom:7px;left:7px;border:1px solid #2f2f2f;border-radius:10px;pointer-events:none;}",
-  ".lt-quote-mark{display:block;height:28px;margin:0 0 6px;font:700 64px/0.9 Georgia,'Times New Roman',serif;color:#FFD700;opacity:.85;}",
+  ".lt-quote{box-sizing:border-box;width:100%;max-width:640px;margin:0 auto 50px;padding:6px 20px 0;position:relative;text-align:center;background:none;border:0;}",
+  ".lt-quote-mark{display:block;height:22px;margin:0 0 4px;font:400 44px/0.9 Georgia,'Times New Roman',serif;color:#8a8a8a;opacity:.7;}",
   ".lt-quote blockquote{margin:0;padding:0;border:0;}",
-  ".lt-quote p{margin:0 auto;max-width:640px;font:italic 1.3rem/1.6 Georgia,'Times New Roman',serif;color:#e8e8e8;}",
-  ".lt-quote figcaption{margin-top:20px;font:.8rem Arial,sans-serif;letter-spacing:2px;text-transform:uppercase;color:#8a8a8a;}",
-  ".lt-quote figcaption:before{content:'';display:block;width:36px;height:1px;background:#444;margin:0 auto 12px;}",
-  "@media (max-width:600px){.lt-quote{padding:34px 20px 26px;border-radius:14px;}.lt-quote p{font-size:1.1rem;}}"
+  ".lt-quote p{margin:0 auto;font:italic 1.1rem/1.65 Georgia,'Times New Roman',serif;color:#a8a8a8;}",
+  ".lt-quote figcaption{margin-top:12px;font:.75rem Arial,sans-serif;letter-spacing:2px;text-transform:uppercase;color:#777;}",
+  "@media (max-width:600px){.lt-quote{padding:4px 16px 0;}.lt-quote p{font-size:1rem;}}"
 ].join("\n");
 
-function add(){
-
-  if(document.getElementById("ltQuote")){ return; }
-
-  var anchor = document.getElementById("videoCredit") || document.getElementById("featuredVideo");
-
-  if(!anchor || !anchor.parentNode){ return; }
-
+function addStyle(){
+  if(document.getElementById("ltQuoteCss")){ return; }
   var style = document.createElement("style");
   style.id = "ltQuoteCss";
   style.textContent = CSS;
-  document.head.appendChild(style);
+  (document.head || document.documentElement).appendChild(style);
+}
 
+function build(){
   var figure = document.createElement("figure");
   figure.id = "ltQuote";
   figure.className = "lt-quote";
-  figure.style.margin = "";
 
   var mark = document.createElement("span");
   mark.className = "lt-quote-mark";
   mark.setAttribute("aria-hidden", "true");
-  mark.textContent = "“";
+  mark.textContent = "\u201C";
 
   var block = document.createElement("blockquote");
   var text = document.createElement("p");
@@ -2933,19 +2925,48 @@ function add(){
   block.appendChild(text);
 
   var caption = document.createElement("figcaption");
-  caption.textContent = "— " + AUTHOR;
+  caption.textContent = "\u2014 " + AUTHOR;
 
   figure.appendChild(mark);
   figure.appendChild(block);
   figure.appendChild(caption);
-
-  anchor.parentNode.insertBefore(figure, anchor.nextSibling);
+  return figure;
 }
 
-if(document.readyState === "loading"){
-  document.addEventListener("DOMContentLoaded", add);
-}else{
-  add();
+// Put the quote in the page while it is still being read, so it is there
+// from the very first paint and the page height never jumps afterwards.
+function tryAdd(final){
+  if(document.getElementById("ltQuote")){ return true; }
+  var anchor = document.getElementById("videoCredit");
+  if(anchor){
+    // Wait until the parser has closed the element (something follows it).
+    if(!anchor.nextSibling && !final){ return false; }
+  }else if(final){
+    anchor = document.getElementById("featuredVideo");
+  }
+  if(!anchor || !anchor.parentNode){ return false; }
+  addStyle();
+  anchor.parentNode.insertBefore(build(), anchor.nextSibling);
+  return true;
+}
+
+addStyle();
+
+if(!tryAdd(false)){
+  var obs = null;
+  var finish = function(){
+    if(obs){ obs.disconnect(); obs = null; }
+    tryAdd(true);
+  };
+  if(window.MutationObserver && document.readyState === "loading"){
+    obs = new MutationObserver(function(){
+      if(tryAdd(false) && obs){ obs.disconnect(); obs = null; }
+    });
+    obs.observe(document.documentElement, {childList:true, subtree:true});
+    document.addEventListener("DOMContentLoaded", finish);
+  }else{
+    finish();
+  }
 }
 
 })();
