@@ -2876,3 +2876,76 @@ document.addEventListener("DOMContentLoaded", function(){
 });
 
 })();
+
+
+/* ---------------------------------------------------------------
+   A framed quote at the end of the home page, right after the featured
+   video (and its "More from" button) and before the links below.
+--------------------------------------------------------------- */
+(function(){
+"use strict";
+
+var here = (location.pathname.split("/").pop() || "index.html").toLowerCase();
+
+if(here !== "index.html"){ return; }
+
+var QUOTE = "Fear not the man who has read a thousand books, but fear the man who has read only one book and calls it sacred.";
+var AUTHOR = "Unnamed";
+
+var CSS = [
+  ".lt-quote{box-sizing:border-box;width:100%;max-width:900px;margin:0 auto 50px;padding:40px 30px 32px;position:relative;text-align:center;",
+  "background:#181818;border:1px solid #333;border-radius:16px;}",
+  ".lt-quote:after{content:'';position:absolute;top:7px;right:7px;bottom:7px;left:7px;border:1px solid #2f2f2f;border-radius:10px;pointer-events:none;}",
+  ".lt-quote-mark{display:block;height:28px;margin:0 0 6px;font:700 64px/0.9 Georgia,'Times New Roman',serif;color:#FFD700;opacity:.85;}",
+  ".lt-quote blockquote{margin:0;padding:0;border:0;}",
+  ".lt-quote p{margin:0 auto;max-width:640px;font:italic 1.3rem/1.6 Georgia,'Times New Roman',serif;color:#e8e8e8;}",
+  ".lt-quote figcaption{margin-top:20px;font:.8rem Arial,sans-serif;letter-spacing:2px;text-transform:uppercase;color:#8a8a8a;}",
+  ".lt-quote figcaption:before{content:'';display:block;width:36px;height:1px;background:#444;margin:0 auto 12px;}",
+  "@media (max-width:600px){.lt-quote{padding:34px 20px 26px;border-radius:14px;}.lt-quote p{font-size:1.1rem;}}"
+].join("\n");
+
+function add(){
+
+  if(document.getElementById("ltQuote")){ return; }
+
+  var anchor = document.getElementById("videoCredit") || document.getElementById("featuredVideo");
+
+  if(!anchor || !anchor.parentNode){ return; }
+
+  var style = document.createElement("style");
+  style.id = "ltQuoteCss";
+  style.textContent = CSS;
+  document.head.appendChild(style);
+
+  var figure = document.createElement("figure");
+  figure.id = "ltQuote";
+  figure.className = "lt-quote";
+  figure.style.margin = "";
+
+  var mark = document.createElement("span");
+  mark.className = "lt-quote-mark";
+  mark.setAttribute("aria-hidden", "true");
+  mark.textContent = "“";
+
+  var block = document.createElement("blockquote");
+  var text = document.createElement("p");
+  text.textContent = QUOTE;
+  block.appendChild(text);
+
+  var caption = document.createElement("figcaption");
+  caption.textContent = "— " + AUTHOR;
+
+  figure.appendChild(mark);
+  figure.appendChild(block);
+  figure.appendChild(caption);
+
+  anchor.parentNode.insertBefore(figure, anchor.nextSibling);
+}
+
+if(document.readyState === "loading"){
+  document.addEventListener("DOMContentLoaded", add);
+}else{
+  add();
+}
+
+})();
