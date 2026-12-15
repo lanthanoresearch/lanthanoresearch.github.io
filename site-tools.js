@@ -1059,8 +1059,19 @@ function nativeSave(blob, name, readyText){
     })
     .then(function(){ return FS.getUri({path:path, directory:"CACHE"}); })
     .then(function(r){
-      toast(readyText || "Ready. Choose where to save it.");
-      return SH.share({title:name, dialogTitle:"Save " + name, url:r.uri});
+      // First choice: put the file straight into the phone's Downloads folder, like any
+      // other download. If the phone refuses (or the app was built without the helper),
+      // the phone's own save / share sheet opens instead, as before.
+      var SV = null;
+      try{ SV = nativePlugin("LanthanoSave"); }catch(e){}
+      var saved = SV && SV.saveToDownloads ? SV.saveToDownloads({uri:r.uri, name:name}) : Promise.reject(new Error("none"));
+      return saved.then(function(res){
+        toast("Saved to Downloads: " + ((res && res.name) || name));
+        return true;
+      }, function(){
+        toast(readyText || "Ready. Choose where to save it.");
+        return SH.share({title:name, dialogTitle:"Save " + name, url:r.uri});
+      });
     })
     .then(function(){ return true; }, function(err){
       if(!/cancel/i.test(String(err && (err.message || err)))) toast("The file could not be saved. Try again.");
@@ -2969,4 +2980,200 @@ if(!tryAdd(false)){
   }
 }
 
+})();
+
+/* ---------------------------------------------------------------
+   Share (installed apps)
+   Every page shares through navigator.share and only copies the link
+   when it is missing. The phone app and the computer app do not have it,
+   so it is provided here: on Android it opens the phone's own share
+   sheet; in the computer app it opens a Share window (copy the link,
+   email it, or send it to WhatsApp, Telegram, X, Facebook...). The
+   website and the iPhone / iPad install keep their own browser share.
+--------------------------------------------------------------- */
+(function(){
+  function plat(){
+    try{
+      if(window.LT_APP_PLATFORM) return String(window.LT_APP_PLATFORM);
+      if(location.protocol === "lanthano:") return "desktop";
+      if(window.Capacitor && typeof Capacitor.isNativePlatform === "function" && Capacitor.isNativePlatform()) return "android";
+    }catch(e){}
+    return "";
+  }
+  var P = plat();
+  if(P !== "android" && P !== "desktop") return;
+
+  function abort(){
+    var e;
+    try{ e = new DOMException("Share canceled", "AbortError"); }catch(x){ e = new Error("Share canceled"); e.name = "AbortError"; }
+    return e;
+  }
+  function realUrl(u){
+    if(!u) return "";
+    try{ return window.LT && LT.siteUrl ? LT.siteUrl(u) : String(u); }catch(e){ return String(u); }
+  }
+  function toast(m){ try{ if(window.LT && LT.toast) LT.toast(m); }catch(e){} }
+  function plugin(n){
+    var C = window.Capacitor;
+    return C && ((C.Plugins && C.Plugins[n]) || (C.registerPlugin && C.registerPlugin(n)));
+  }
+
+  /* ----- Android: the phone's own share sheet ----- */
+  function b64(blob){
+    return new Promise(function(res, rej){
+      var r = new FileReader();
+      r.onload = function(){ res(String(r.result).split(",")[1] || ""); };
+      r.onerror = function(){ rej(r.error || new Error("read")); };
+      r.readAsDataURL(blob);
+    });
+  }
+  function androidShare(d){
+    var SH = plugin("Share"), FS = plugin("Filesystem");
+    if(!SH || typeof SH.share !== "function") return Promise.reject(new Error("Sharing is not available"));
+    var files = d.files ? Array.prototype.slice.call(d.files) : [];
+    var base = {title: d.title || "", text: d.text || "", url: realUrl(d.url), dialogTitle: "Share"};
+    var prep = Promise.resolve(null);
+    if(files.length && FS){
+      var uris = [];
+      prep = files.reduce(function(chain, f, i){
+        return chain.then(function(){ return b64(f); }).then(function(data){
+          var path = "shared/" + Date.now() + "-" + i + "-" + String(f.name || "file").replace(/[\\\/:*?"<>|]+/g, "-");
+          return FS.writeFile({path:path, data:data, directory:"CACHE", recursive:true})
+            .then(function(){ return FS.getUri({path:path, directory:"CACHE"}); })
+            .then(function(r){ uris.push(r.uri); });
+        });
+      }, Promise.resolve()).then(function(){ return uris; });
+    }
+    return prep.then(function(uris){
+      var o = {};
+      for(var k in base){ if(base[k]) o[k] = base[k]; }
+      o.dialogTitle = "Share";
+      if(uris && uris.length){ o.files = uris; delete o.url; }
+      return SH.share(o);
+    }).then(function(){ return undefined; }, function(err){
+      var m = String(err && (err.message || err));
+      if(/cancel|abort|dismiss/i.test(m)) throw abort();
+      throw err instanceof Error ? err : new Error(m);
+    });
+  }
+
+  /* ----- Computer app: a Share window ----- */
+  var CSS_ID = "ltShareCss";
+  function addCss(){
+    if(document.getElementById(CSS_ID)) return;
+    var st = document.createElement("style");
+    st.id = CSS_ID;
+    st.textContent = [
+      ".ltShareBack{position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.6);}",
+      ".ltShareBox{box-sizing:border-box;width:100%;max-width:400px;padding:18px;border-radius:14px;background:#1d1d1d;border:1px solid #333;color:#eee;font:15px/1.4 Arial,sans-serif;}",
+      ".ltShareHead{display:flex;align-items:center;justify-content:space-between;margin:0 0 12px;font-size:17px;font-weight:bold;}",
+      ".ltShareX{border:0;background:none;color:#aaa;font-size:22px;line-height:1;cursor:pointer;padding:2px 6px;}",
+      ".ltShareLink{display:flex;gap:8px;margin:0 0 14px;}",
+      ".ltShareLink input{flex:1;min-width:0;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #444;background:#111;color:#ddd;font:13px Arial,sans-serif;}",
+      ".ltShareCopy{padding:9px 14px;border-radius:8px;border:1px solid #444;background:#2a2a2a;color:#fff;font:bold 13px Arial,sans-serif;cursor:pointer;white-space:nowrap;}",
+      ".ltShareGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}",
+      ".ltShareGrid button{padding:11px 6px;border-radius:10px;border:1px solid #444;background:#262626;color:#eee;font:13px Arial,sans-serif;cursor:pointer;}",
+      ".ltShareGrid button:hover,.ltShareCopy:hover{background:#333;}"
+    ].join("\n");
+    document.head.appendChild(st);
+  }
+  function enc(x){ return encodeURIComponent(x); }
+  function copyText(t){
+    function fb(){
+      var ta = document.createElement("textarea"); ta.value = t; ta.style.cssText = "position:fixed;opacity:0;left:0;top:0";
+      document.body.appendChild(ta); ta.select();
+      var ok = false; try{ ok = document.execCommand("copy"); }catch(e){}
+      ta.remove(); return ok ? Promise.resolve() : Promise.reject(new Error("copy"));
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      return navigator.clipboard.writeText(t).then(function(){}, fb);
+    }
+    return fb();
+  }
+  var open = null;
+  function desktopShare(d){
+    var url = realUrl(d.url);
+    var title = d.title || "";
+    var text = d.text || title;
+    var line = (text && url ? text + " " + url : (url || text));
+    if(open){ try{ open.close(true); }catch(e){} }
+    addCss();
+    return new Promise(function(resolve, reject){
+      var back = document.createElement("div");
+      back.className = "ltShareBack";
+      var box = document.createElement("div");
+      box.className = "ltShareBox";
+      box.setAttribute("role", "dialog");
+      box.setAttribute("aria-modal", "true");
+      box.setAttribute("aria-label", "Share");
+      var head = document.createElement("div"); head.className = "ltShareHead";
+      var h = document.createElement("span"); h.textContent = "Share";
+      var x = document.createElement("button"); x.className = "ltShareX"; x.type = "button"; x.setAttribute("aria-label", "Close"); x.textContent = "\u00D7";
+      head.appendChild(h); head.appendChild(x);
+      var row = document.createElement("div"); row.className = "ltShareLink";
+      var inp = document.createElement("input"); inp.readOnly = true; inp.value = url || text; inp.setAttribute("aria-label", "Link");
+      var cp = document.createElement("button"); cp.className = "ltShareCopy"; cp.type = "button"; cp.textContent = "Copy link";
+      row.appendChild(inp); row.appendChild(cp);
+      var grid = document.createElement("div"); grid.className = "ltShareGrid";
+      var targets = [
+        ["Email", "mailto:?subject=" + enc(title) + "&body=" + enc(line)],
+        ["WhatsApp", "https://wa.me/?text=" + enc(line)],
+        ["Telegram", "https://t.me/share/url?url=" + enc(url || text) + "&text=" + enc(text && url ? text : "")],
+        ["X", "https://twitter.com/intent/tweet?text=" + enc(text) + "&url=" + enc(url)],
+        ["Facebook", "https://www.facebook.com/sharer/sharer.php?u=" + enc(url)],
+        ["Reddit", "https://www.reddit.com/submit?url=" + enc(url) + "&title=" + enc(title || text)]
+      ];
+      var done = false;
+      function close(ok){
+        if(done) return; done = true; open = null;
+        document.removeEventListener("keydown", onKey, true);
+        back.remove();
+        if(ok) resolve(); else reject(abort());
+      }
+      function onKey(e){ if(e.key === "Escape"){ e.stopPropagation(); close(false); } }
+      targets.forEach(function(t){
+        if(!url && t[0] !== "Email" && t[0] !== "WhatsApp" && t[0] !== "Telegram") return;
+        var b = document.createElement("button"); b.type = "button"; b.textContent = t[0];
+        b.addEventListener("click", function(){
+          // goes to the computer's own default app / browser
+          try{ window.open(t[1], "_blank"); }catch(e){}
+          close(true);
+        });
+        grid.appendChild(b);
+      });
+      cp.addEventListener("click", function(){
+        copyText(url || text).then(function(){ toast("Link copied"); close(true); }, function(){ inp.select(); toast("Press Ctrl+C to copy"); });
+      });
+      x.addEventListener("click", function(){ close(false); });
+      back.addEventListener("click", function(e){ if(e.target === back) close(false); });
+      document.addEventListener("keydown", onKey, true);
+      box.appendChild(head); box.appendChild(row); box.appendChild(grid);
+      back.appendChild(box);
+      document.body.appendChild(back);
+      open = {close: close};
+      try{ cp.focus(); }catch(e){}
+    });
+  }
+
+  function share(d){
+    d = d || {};
+    if(!d.url && !d.text && !d.title && !(d.files && d.files.length)){
+      return Promise.reject(new TypeError("Nothing to share"));
+    }
+    if(P === "android") return androidShare(d);
+    if(d.files && d.files.length) return Promise.reject(new TypeError("Files cannot be shared here"));
+    return desktopShare(d);
+  }
+  function canShare(d){
+    if(!d) return false;
+    if(d.files && d.files.length) return P === "android";
+    return !!(d.url || d.text || d.title);
+  }
+  function put(name, fn){
+    try{ Object.defineProperty(navigator, name, {value: fn, configurable: true, writable: true}); }
+    catch(e){ try{ navigator[name] = fn; }catch(x){} }
+  }
+  put("share", share);
+  put("canShare", canShare);
+  window.LT_SHARE = true;
 })();
