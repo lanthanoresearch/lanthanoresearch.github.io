@@ -48,6 +48,7 @@ jobs:
           need app-update.js "the main folder" "newVideoBytes"
           need app-transform.js "the main folder" "settingsCards"
           need site-tools.js "the main folder" "LT_IN_APP"
+          need site-tools.js "the main folder" "LanthanoSave"
           need video.html "the main folder" "inAppVideos"
           need pdf.html "the main folder" "pdf-lib.mjs"
           need pdf-compat.js "the main folder" "Uint8Array"
@@ -153,6 +154,171 @@ jobs:
           npm install --legacy-peer-deps "@capacitor-community/text-to-speech@^4.1.1" || echo "::warning::The phone-voices add-on could not be installed, so Read Aloud on Android will use its own downloaded voice."
           npx cap add android
           npx cap sync android
+
+      - name: Let downloads go straight to the phone's Downloads folder
+        working-directory: android-app
+        run: |
+          # A small helper inside the app that copies a finished file into the phone's
+          # Downloads folder (no permission needed on Android 10 and newer). If it ever
+          # fails to build, the build step below leaves it out and the app still works,
+          # saving through the phone's share sheet as before.
+          MAIN=$(find android/app/src/main/java -name MainActivity.java | head -1)
+          test -n "$MAIN" || { echo "::warning::MainActivity not found, downloads will use the share sheet."; exit 0; }
+          DIR=$(dirname "$MAIN")
+          PKG=$(grep -m1 '^package ' "$MAIN")
+          cp "$MAIN" MainActivity.original
+          {
+            echo "$PKG"
+            cat <<'JAVA'
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.provider.MediaStore;
+          import android.webkit.MimeTypeMap;
+
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.util.Locale;
+
+          /**
+           * Puts a finished file straight into the phone's Downloads folder (like a normal
+           * download). The page writes the file to the app's cache first and passes its path.
+           * Needs no permission on Android 10 and newer. If anything fails the page falls back
+           * to the phone's own save / share sheet.
+           */
+          @CapacitorPlugin(name = "LanthanoSave")
+          public class LanthanoSavePlugin extends Plugin {
+
+              @PluginMethod
+              public void saveToDownloads(final PluginCall call) {
+                  final String uriText = call.getString("uri");
+                  final String rawName = call.getString("name");
+
+                  if (uriText == null || uriText.length() == 0) {
+                      call.reject("No file");
+                      return;
+                  }
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                      call.reject("Needs Android 10 or newer");
+                      return;
+                  }
+
+                  new Thread(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              String path = Uri.parse(uriText).getPath();
+                              File source = new File(path);
+                              if (!source.exists()) {
+                                  call.reject("File missing");
+                                  return;
+                              }
+
+                              String name = (rawName == null || rawName.trim().length() == 0) ? source.getName() : rawName.trim();
+                              name = name.replaceAll("[\\\\/:*?\"<>|]+", "-");
+
+                              String mime = "application/octet-stream";
+                              int dot = name.lastIndexOf('.');
+                              if (dot >= 0 && dot < name.length() - 1) {
+                                  String ext = name.substring(dot + 1).toLowerCase(Locale.ROOT);
+                                  String guess = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                                  if (guess != null) mime = guess;
+                              }
+
+                              ContentResolver resolver = getContext().getContentResolver();
+                              ContentValues values = new ContentValues();
+                              values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                              values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                              values.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download");
+                              values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+                              Uri target = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                              if (target == null) {
+                                  call.reject("Could not create the file");
+                                  return;
+                              }
+
+                              boolean ok = false;
+                              try {
+                                  InputStream in = new FileInputStream(source);
+                                  OutputStream out = resolver.openOutputStream(target);
+                                  if (out == null) {
+                                      in.close();
+                                      throw new Exception("No output");
+                                  }
+                                  byte[] buffer = new byte[256 * 1024];
+                                  int n;
+                                  while ((n = in.read(buffer)) > 0) {
+                                      out.write(buffer, 0, n);
+                                  }
+                                  out.flush();
+                                  out.close();
+                                  in.close();
+                                  ok = true;
+                              } finally {
+                                  if (!ok) {
+                                      try { resolver.delete(target, null, null); } catch (Exception ignored) {}
+                                  }
+                              }
+
+                              ContentValues done = new ContentValues();
+                              done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                              resolver.update(target, done, null, null);
+
+                              // The name Android finally gave it (it adds " (1)" when the name is taken).
+                              String finalName = name;
+                              android.database.Cursor c = null;
+                              try {
+                                  c = resolver.query(target, new String[] { MediaStore.MediaColumns.DISPLAY_NAME }, null, null, null);
+                                  if (c != null && c.moveToFirst()) {
+                                      String n2 = c.getString(0);
+                                      if (n2 != null && n2.length() > 0) finalName = n2;
+                                  }
+                              } catch (Exception ignored) {
+                              } finally {
+                                  if (c != null) c.close();
+                              }
+
+                              JSObject result = new JSObject();
+                              result.put("name", finalName);
+                              result.put("uri", target.toString());
+                              call.resolve(result);
+                          } catch (Exception e) {
+                              call.reject(e.getMessage() == null ? "Could not save" : e.getMessage());
+                          }
+                      }
+                  }).start();
+              }
+          }
+          JAVA
+          } > "$DIR/LanthanoSavePlugin.java"
+          {
+            echo "$PKG"
+            cat <<'JAVA'
+          import android.os.Bundle;
+
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(LanthanoSavePlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          JAVA
+          } > "$MAIN"
+          echo "$DIR" > saver-dir.txt
+          cat "$MAIN"
 
       - name: Let the app use the phone's voices for Read Aloud
         working-directory: android-app
@@ -265,7 +431,17 @@ jobs:
         run: |
           # The app holds the videos, so it is large: give the build room.
           echo "org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" >> gradle.properties
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          if ! ./gradlew assembleDebug --no-daemon --stacktrace; then
+            if [ -f ../saver-dir.txt ]; then
+              echo "::warning::The app did not build with the Downloads helper, so it is built without it. Downloads will use the phone's share sheet."
+              DIR="../$(cat ../saver-dir.txt)"
+              rm -f "$DIR/LanthanoSavePlugin.java"
+              cp ../MainActivity.original "$DIR/MainActivity.java"
+              ./gradlew assembleDebug --no-daemon --stacktrace
+            else
+              exit 1
+            fi
+          fi
 
       - name: Publish the app
         env:
