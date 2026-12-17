@@ -1,6 +1,6 @@
 {
  "count": 331,
- "totalBytes": 323673058,
+ "totalBytes": 323652941,
  "files": [
   {
    "path": "1 Thessalonians Original Text.png",
@@ -59,8 +59,8 @@
   },
   {
    "path": "about.html",
-   "size": 11334,
-   "hash": "05f0af9cb0d28408"
+   "size": 12947,
+   "hash": "18545c737d6be475"
   },
   {
    "path": "AGC stackup.png",
@@ -954,8 +954,8 @@
   },
   {
    "path": "pdf.html",
-   "size": 655302,
-   "hash": "0a1c1a6fc8fcdbf2"
+   "size": 656535,
+   "hash": "61ad156e4e5af77c"
   },
   {
    "path": "pdfjs/build/pdf.mjs",
@@ -1194,8 +1194,8 @@
   },
   {
    "path": "site-tools.js",
-   "size": 150071,
-   "hash": "80fc5305af763de4"
+   "size": 150969,
+   "hash": "1849fe0a8d4fa80b"
   },
   {
    "path": "sitemap.xml",
@@ -1289,13 +1289,13 @@
   },
   {
    "path": "The Number of the Beast.pdf",
-   "size": 257758,
-   "hash": "a0a35fd079378b0e"
+   "size": 245058,
+   "hash": "b40f67ce595d1e6d"
   },
   {
    "path": "The Rapture.pdf",
-   "size": 441635,
-   "hash": "63418d678792744d"
+   "size": 430474,
+   "hash": "30b382efefdac1ae"
   },
   {
    "path": "The Real Nazis.pdf",
