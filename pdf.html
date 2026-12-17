@@ -20996,6 +20996,23 @@ function categoryPhrase(categories){
 }
 
 /*
+   The religion paper ("The Case Against Christianity", earlier "The Case Against Jehovah")
+   gets the "religiously triggering material" wording and always shows the advisory, even
+   before its entry in descriptions.json has the "controversial" flag. A paper can also opt in
+   from descriptions.json with "warningType": "religious". The name check covers both titles.
+*/
+function isReligiousWarningPaper(){
+  try{
+    if(paper?.warningType === "religious") return true;
+    const names = [paper?.title || "", paperKey || "", file || ""].join(" ");
+    return /case\s+against\s+(jehovah|christianity|god|religion)/i.test(names) ||
+           /case[-_ ]against[-_ ](jehovah|christianity|god|religion)/i.test(names);
+  }catch{
+    return false;
+  }
+}
+
+/*
    Shown synchronously (before this is awaited anywhere), so it's
    already covering the screen by the time the PDF starts loading
    below - the fetch/render happens in the background while it's
@@ -21009,15 +21026,25 @@ function gateOnControversialWarning(){
 
   return new Promise(resolve => {
 
-    if(!paper?.controversial || hasSeenControversialWarning()){
+    const religious = isReligiousWarningPaper();
+
+    if(!(paper?.controversial || religious) || hasSeenControversialWarning()){
       resolve();
       return;
     }
 
-    const phrase = categoryPhrase(paper.category);
+    const phrase = categoryPhrase(paper?.category);
 
-    controversialWarningDescription.textContent =
-      `You're about to see controversial${phrase ? " " + phrase : ""} content. Be advised.`;
+    if(typeof paper?.warningText === "string" && paper.warningText.trim()){
+      // A paper can bring its own sentence from descriptions.json ("warningText").
+      controversialWarningDescription.textContent = paper.warningText.trim();
+    }else if(religious){
+      controversialWarningDescription.textContent =
+        "You're about to see religiously triggering material. Be advised.";
+    }else{
+      controversialWarningDescription.textContent =
+        `You're about to see controversial${phrase ? " " + phrase : ""} content. Be advised.`;
+    }
 
     controversialWarningPrimary.onclick = () => {
       markControversialWarningSeen();

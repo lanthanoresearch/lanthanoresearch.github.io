@@ -648,10 +648,10 @@ function esc(s){
     return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];
   });
 }
-function toast(msg){
+function toast(msg, ms){
   var t = el("div", {"class":"ltToast"}, esc(msg));
   document.body.appendChild(t);
-  setTimeout(function(){ t.remove(); }, 2200);
+  setTimeout(function(){ t.remove(); }, ms || 2200);
 }
 function copy(text){
   function fallback(){
@@ -1034,6 +1034,22 @@ function blobToBase64(blob){
     r.readAsDataURL(blob);
   });
 }
+function saveToDownloads(uri, cachePath, name){
+  // 1) the app's own helper (needs the app built with it)
+  // 2) the phone's file system plugin copying into the Download folder
+  var SV = null, FS = null;
+  try{ SV = nativePlugin("LanthanoSave"); }catch(e){}
+  try{ FS = nativePlugin("Filesystem"); }catch(e){}
+  var first = SV && SV.saveToDownloads ? SV.saveToDownloads({uri:uri, name:name}) : Promise.reject(new Error("helper missing"));
+  return first.catch(function(e1){
+    if(!FS || !FS.copy) throw e1;
+    var safe = String(name).replace(/[\\\/:*?"<>|]+/g, "-");
+    return FS.copy({from:cachePath, directory:"CACHE", to:"Download/" + safe, toDirectory:"EXTERNAL_STORAGE"})
+      .then(function(){ return {name:safe}; }, function(e2){
+        throw new Error(String((e1 && (e1.message || e1)) || "helper") + " / " + String((e2 && (e2.message || e2)) || "copy"));
+      });
+  });
+}
 var nativeBusy = false;
 function nativeSave(blob, name, readyText){
   var FS = nativePlugin("Filesystem"), SH = nativePlugin("Share");
@@ -1062,14 +1078,12 @@ function nativeSave(blob, name, readyText){
       // First choice: put the file straight into the phone's Downloads folder, like any
       // other download. If the phone refuses (or the app was built without the helper),
       // the phone's own save / share sheet opens instead, as before.
-      var SV = null;
-      try{ SV = nativePlugin("LanthanoSave"); }catch(e){}
-      var saved = SV && SV.saveToDownloads ? SV.saveToDownloads({uri:r.uri, name:name}) : Promise.reject(new Error("none"));
-      return saved.then(function(res){
+      return saveToDownloads(r.uri, path, name).then(function(res){
         toast("Saved to Downloads: " + ((res && res.name) || name));
         return true;
-      }, function(){
-        toast(readyText || "Ready. Choose where to save it.");
+      }, function(why){
+        var m = String(why && (why.message || why.errorMessage || why) || "").replace(/\s+/g, " ").slice(0, 80);
+        toast("Could not save straight to Downloads" + (m ? " (" + m + ")" : "") + ". Choose where to save it.", 6000);
         return SH.share({title:name, dialogTitle:"Save " + name, url:r.uri});
       });
     })
