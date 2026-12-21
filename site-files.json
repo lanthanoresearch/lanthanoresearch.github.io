@@ -1,6 +1,6 @@
 {
- "count": 331,
- "totalBytes": 323659238,
+ "count": 332,
+ "totalBytes": 325664099,
  "files": [
   {
    "path": "1 Thessalonians Original Text.png",
@@ -349,8 +349,8 @@
   },
   {
    "path": "covers/case_against_jehovah.png",
-   "size": 856420,
-   "hash": "9ed509a470e9e05b"
+   "size": 854394,
+   "hash": "c00133b725ac7b18"
   },
   {
    "path": "covers/corrupt_versions.png",
@@ -399,8 +399,8 @@
   },
   {
    "path": "covers/number_of_the_beast.png",
-   "size": 591157,
-   "hash": "1b318a8c159f0c6f"
+   "size": 667905,
+   "hash": "e56af21d33c0e070"
   },
   {
    "path": "covers/once_saved_always_saved.png",
@@ -419,8 +419,8 @@
   },
   {
    "path": "covers/rapture.png",
-   "size": 684830,
-   "hash": "656bf80ab8c3bcc4"
+   "size": 643651,
+   "hash": "20b0e25a4dd0f7dc"
   },
   {
    "path": "covers/real_nazis.png",
@@ -935,7 +935,7 @@
   {
    "path": "page-counts.json",
    "size": 617,
-   "hash": "b222094d84aef7b6"
+   "hash": "66a7c1da89ff497c"
   },
   {
    "path": "pdf-compat.js",
@@ -1139,8 +1139,8 @@
   },
   {
    "path": "search-index.json",
-   "size": 1061534,
-   "hash": "48f4499f4f73c8ac"
+   "size": 1064040,
+   "hash": "dfc785114886daeb"
   },
   {
    "path": "Seasons.png",
@@ -1246,6 +1246,11 @@
    "path": "Take-off Path.png",
    "size": 932436,
    "hash": "bd6eff3bc9ea020e"
+  },
+  {
+   "path": "TCAC.png",
+   "size": 1968812,
+   "hash": "a64f9b15ff39f101"
   },
   {
    "path": "Tetanus data (CDC).gif",
