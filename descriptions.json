@@ -281,10 +281,7 @@
         "title": "Tribulation Denial, A.I. Shorts",
         "duration": "0:55"
       }
-    ],
-    "featured": true,
-    "featuredOrder": 1,
-    "featuredImage": 4
+    ]
   },
   "symbolism": {
     "title": "Symbolism",
@@ -321,7 +318,12 @@
     "description": "An examination of the biblical, historical, and philosophical case against Jehovah.",
     "url": "God.pdf",
     "updated": "2026-11-19",
-    "images": []
+    "images": [
+      TCAC.png
+    ],
+     "featured": true,
+    "featuredOrder": 1,
+    "featuredImage": 1
   },
   "corrupt_versions": {
     "title": "The Corrupt Versions",
@@ -344,10 +346,7 @@
       "Sinaiticus Color.png",
       "Vaticanus Umlauts.png",
       "Verses Missing From Vaticanus and Sanaiticus.png"
-    ],
-    "featured": true,
-    "featuredOrder": 2,
-    "featuredImage": 4
+    ]
   },
   "mars_hoax": {
     "title": "The Mars Hoax",
@@ -456,7 +455,10 @@
         "size": 130574528, "title": "Deathbed Confession", "duration": "14:14" },
       { "file": "Moon/Apollo 11 Press Conference.mp4",
         "size": 109301759, "title": "Apollo 11 Press Conference", "duration": "1:23:30" }
-    ]
+    ],
+     "featured": true,
+    "featuredOrder": 3,
+    "featuredImage": 7
   },
   "titanic": {
     "title": "The Mystery of the Titanic",
@@ -583,7 +585,7 @@
       "Yellow Fever (1800-2000).png"
     ],
     "featured": true,
-    "featuredOrder": 3,
+    "featuredOrder": 2,
     "featuredImage": 18
   },
   "seraphim": {
