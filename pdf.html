@@ -1018,6 +1018,10 @@ body.reading-mode #mediaPopup{
 }
 
 @media (max-width:700px){
+  #mediaContent.view-grid2 .mediaGrid,
+  #mediaContent:not(.view-grid4):not(.view-list) .mediaGrid{
+    grid-template-columns:repeat(2,1fr);
+  }
   #mediaContent.view-grid4 .mediaGrid{
     grid-template-columns:repeat(4,1fr);
   }
@@ -4837,7 +4841,6 @@ body.reading-mode #readingModeFloat{
 
 <button id="bookmarkButton" class="toolButton iconButton" title="Bookmarks" aria-haspopup="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M6 3a1 1 0 0 0-1 1v17l7-4.5 7 4.5V4a1 1 0 0 0-1-1H6z"></path></svg></button>
 
-<button id="mediaButton" class="toolButton iconButton" title="Paper media" aria-label="Paper media" aria-haspopup="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="6.5" width="14" height="12" rx="2"></rect><path d="M7 3.5h13a1 1 0 0 1 1 1V15"></path><path d="M8 15l3-3 2 2 2-2 2.5 3"></path></svg></button>
 
 <button id="sourcesButton" class="toolButton" data-lt="sources" style="display:none" title="Sources" aria-label="Sources"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:5px;flex-shrink:0"><path d="M10 13a5 5 0 0 0 7.1 0l3-3a5 5 0 0 0-7.1-7.1l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.1 0l-3 3a5 5 0 0 0 7.1 7.1l1.7-1.7"/></svg>Sources</button>
 
@@ -5074,9 +5077,9 @@ body.reading-mode #readingModeFloat{
 <div id="menu">
 <button id="downloadBtn">Download PDF</button>
 <button id="newTabBtn">Open in New Tab</button>
-<button id="galleryBtn">Paper Media</button>
 <button id="copyLinkBtn">Share PDF</button>
 <button id="fullscreenBtn">Fullscreen</button>
+<button id="galleryBtn">Paper Media</button>
   <button id="moreBtn" type="button" aria-expanded="false" aria-controls="moreList">More<span class="moreCaret" aria-hidden="true"></span></button>
   <div id="moreList" class="moreList" hidden>
     <button data-lt="cite">Reference PDF</button>
@@ -19407,7 +19410,7 @@ document.addEventListener("click", event => {
    view and scroll position in this popup.
 ============================================================ */
 
-const mediaButton = document.getElementById("mediaButton");
+const mediaButton = document.createElement("button"); // no toolbar button any more: the menu entry is the only way in
 const galleryMenuBtn = document.getElementById("galleryBtn");
 const mediaPopup = document.getElementById("mediaPopup");
 const mediaContent = document.getElementById("mediaContent");
