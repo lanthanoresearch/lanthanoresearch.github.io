@@ -504,11 +504,28 @@ window.addEventListener("storage", function(e){
   if(themeName() !== "dark" || firstAcc !== "default"){
     TE.T = first; TE.accent = ACCENT_HUE[firstAcc]; TE.active = true; setTint();
     var bg = mapValue("#111111", {shadow:false, keepText:false, kept:false});
+    /* Use the exact background this page ended up with last time, so there's no jump when it appears. */
+    var bgKey = "lt_bg:" + path + ":" + themeName() + ":" + firstAcc;
+    try{ var cachedBg = localStorage.getItem(bgKey); if(cachedBg) bg = cachedBg; }catch(e){}
     TE.hold = document.createElement("style");
-    TE.hold.textContent = "html{background:" + bg + " !important}body{visibility:hidden !important}";
+    /* Transitions are off until the first themed frame, so nothing fades from the old colors to the new ones. */
+    TE.hold.textContent = "html{background:" + bg + " !important}body{visibility:hidden !important}*,*::before,*::after{transition:none !important;animation-delay:-1s !important}";
     (document.head || root).appendChild(TE.hold);
     root.setAttribute("data-lt-theme", themeName());
-    var release = function(){ if(TE.hold){ TE.hold.remove(); TE.hold = null; } };
+    var held = true;
+    var release = function(){
+      if(!TE.hold) return;
+      var h = TE.hold; TE.hold = null;
+      try{
+        h.textContent = "*,*::before,*::after{transition:none !important}";
+        var cs = getComputedStyle(root), b2 = cs.backgroundColor;
+        if(!b2 || b2 === "rgba(0, 0, 0, 0)" || b2 === "transparent") b2 = document.body ? getComputedStyle(document.body).backgroundColor : "";
+        if(b2 && b2 !== "rgba(0, 0, 0, 0)") localStorage.setItem(bgKey, b2);
+      }catch(e){}
+      var drop = function(){ h.remove(); };
+      if(window.requestAnimationFrame) requestAnimationFrame(function(){ requestAnimationFrame(drop); }); else setTimeout(drop, 50);
+      setTimeout(drop, 400);
+    };
     var go = function(){ try{ applyTheme(); }catch(e){} release(); };
     if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", go); else go();
     setTimeout(release, 4000);
@@ -539,7 +556,7 @@ function iconCss(){
   }
   var map = [
     ["#menu #downloadBtn", "download"], ["#menu #newTabBtn", "newtab"], ["#menu #shareBtn,#menu #copyLinkBtn", "share"],
-    ["#menu #fullscreenBtn", "fullscreen"], ["#menu #linkOpenBtn", "link"], ["#menu #pdfButton", "doc"], ["#menu #moreBtn", "more"],
+    ["#menu #fullscreenBtn", "fullscreen"], ["#menu #linkOpenBtn", "link"], ["#menu #pdfButton", "doc"], ["#menu #galleryBtn", "media"], ["#menu #moreBtn", "more"],
     ["#menu .moreOpt[data-lt=\"cite\"]", "quote"], ["#menu .moreOpt[data-lt=\"report\"]", "flag"],
     [".ltOpt[data-ico=\"pdf\"]", "doc"], [".ltOpt[data-ico=\"images\"]", "image"], [".ltOpt[data-ico=\"videos\"]", "video"], [".ltOpt[data-ico=\"media\"]", "media"], [".ltOpt[data-ico=\"package\"]", "package"]
   ];

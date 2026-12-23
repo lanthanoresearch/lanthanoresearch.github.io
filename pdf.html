@@ -866,34 +866,33 @@ input:focus-visible{
 }
 
 /* ============================================================
-   IMAGES & VIDEOS POPUP
+   PAPER MEDIA POPUP
 
-   Same footprint and look as the table of contents popup. Two tabs
-   (Images / Videos) when the paper has both, one plain list when it
-   has only one kind. Tiles look like the ones in the category lists.
+   Same footprint and look as the table of contents popup, and it meets
+   the toolbar above and the name bar below with no gap. Tabs (Images /
+   Videos) and three ways to look at the tiles: two to a row, four to a
+   row, or a plain list.
 ============================================================ */
 
 #mediaPopup{
   position:fixed;
-  top:var(--viewer-top);
+  top:calc(var(--viewer-top) - 1px);
   left:0;
   right:0;
   bottom:var(--title-bar-height);
   display:flex;
   flex-direction:column;
   overflow:hidden;
-  padding:14px 16px;
+  padding:12px 16px 0;
   background:#1b1b1b;
   border:0;
-  border-top:1px solid #333;
-  box-shadow:0 -6px 24px rgba(0,0,0,.5);
+  box-shadow:none;
   z-index:9500;
 }
 
 body.reading-mode #mediaPopup{
   top:0;
   bottom:0;
-  border-top:0;
 }
 
 #mediaPopup.hidden{
@@ -930,33 +929,74 @@ body.reading-mode #mediaPopup{
   font-size:16px;
 }
 
-#mediaTabs{
+#mediaBar{
   flex:0 0 auto;
   display:flex;
-  gap:6px;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
   margin:0 0 12px;
 }
 
-#mediaTabs.hidden{
-  display:none;
+/* Same look as the zoom box in the toolbar: a dark pill with the chosen part lit. */
+.mediaSeg{
+  display:flex;
+  align-items:center;
+  gap:3px;
+  height:34px;
+  padding:0 3px;
+  background:#242424;
+  border:1px solid #353535;
+  border-radius:8px;
 }
 
-#mediaTabs button{
-  flex:1 1 0;
-  padding:8px 10px;
-  border-radius:8px;
-  border:1px solid #3a3a3a;
-  background:#242424;
-  color:#bbb;
-  font-size:14px;
+.mediaSeg button{
+  height:28px;
+  padding:0 12px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  color:#aaa;
+  font-size:13px;
+  white-space:nowrap;
   cursor:pointer;
 }
 
-#mediaTabs button.active{
-  background:#333;
-  border-color:#555;
+.mediaSeg button:hover{
+  background:#303030;
+  color:#ddd;
+}
+
+.mediaSeg button.active{
+  background:#3a3a3a;
   color:#fff;
   font-weight:bold;
+}
+
+.mediaSeg button.empty,
+.mediaSeg button.empty:hover{
+  background:transparent;
+  color:#666;
+  font-weight:normal;
+  cursor:default;
+}
+
+#mediaViews button{
+  width:34px;
+  padding:0;
+}
+
+#mediaViews svg{
+  width:17px;
+  height:17px;
+}
+
+#mediaTabs{
+  min-width:0;
 }
 
 #mediaContent{
@@ -967,9 +1007,25 @@ body.reading-mode #mediaPopup{
 
 .mediaGrid{
   display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(112px,1fr));
   gap:10px;
-  padding-bottom:12px;
+  padding-bottom:14px;
+  grid-template-columns:repeat(auto-fill,minmax(170px,1fr));
+}
+
+#mediaContent.view-grid4 .mediaGrid{
+  gap:6px;
+  grid-template-columns:repeat(auto-fill,minmax(84px,1fr));
+}
+
+@media (max-width:700px){
+  #mediaContent.view-grid4 .mediaGrid{
+    grid-template-columns:repeat(4,1fr);
+  }
+}
+
+#mediaContent.view-list .mediaGrid{
+  grid-template-columns:1fr;
+  gap:6px;
 }
 
 .mediaTile{
@@ -1008,8 +1064,8 @@ body.reading-mode #mediaPopup{
   position:absolute;
   top:50%;
   left:50%;
-  width:clamp(26px,40cqw,48px);
-  height:clamp(26px,40cqw,48px);
+  width:clamp(22px,40cqw,48px);
+  height:clamp(22px,40cqw,48px);
   transform:translate(-50%,-50%);
   border-radius:50%;
   background:rgba(0,0,0,.6);
@@ -1037,6 +1093,13 @@ body.reading-mode #mediaPopup{
   color:#fff;
 }
 
+#mediaContent.view-grid4 .mediaDuration{
+  right:3px;
+  bottom:3px;
+  padding:0 3px;
+  font-size:10px;
+}
+
 .mediaName{
   display:-webkit-box;
   -webkit-line-clamp:2;
@@ -1047,6 +1110,65 @@ body.reading-mode #mediaPopup{
   line-height:1.3;
   color:#bbb;
   word-break:break-word;
+}
+
+#mediaContent.view-grid4 .mediaName{
+  font-size:11px;
+  margin-top:3px;
+  -webkit-line-clamp:1;
+}
+
+/* List: small picture on the left, name and length on the right. */
+#mediaContent.view-list .mediaTile{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  padding:6px;
+  border-radius:8px;
+  background:#222;
+  border:1px solid #2c2c2c;
+}
+
+#mediaContent.view-list .mediaTile:hover{
+  background:#292929;
+}
+
+#mediaContent.view-list .mediaThumb{
+  flex:0 0 72px;
+  width:72px;
+  border-radius:6px;
+}
+
+#mediaContent.view-list .mediaDuration{
+  display:none;
+}
+
+#mediaContent.view-list .mediaText{
+  flex:1 1 auto;
+  min-width:0;
+}
+
+#mediaContent.view-list .mediaName{
+  margin:0;
+  font-size:14px;
+  color:#eee;
+}
+
+.mediaMeta{
+  display:none;
+  margin-top:3px;
+  font-size:12px;
+  color:#999;
+}
+
+#mediaContent.view-list .mediaMeta{
+  display:block;
+}
+
+/* Not available: shown greyed out instead of disappearing. */
+#mediaButton.is-empty,
+#menu #galleryBtn.is-empty{
+  opacity:.45;
 }
 
 /* ============================================================
@@ -1068,7 +1190,9 @@ body.reading-mode #mediaPopup{
 #tocPopup{
   position:fixed;
 
-  top:var(--viewer-top);
+  /* One pixel up, so it covers the toolbar's own bottom line and the two
+     meet with no seam. */
+  top:calc(var(--viewer-top) - 1px);
   left:0;
   right:0;
 
@@ -1096,10 +1220,8 @@ body.reading-mode #mediaPopup{
   background:#1b1b1b;
 
   border:0;
-  border-top:1px solid #333;
 
-  box-shadow:
-    0 -6px 24px rgba(0,0,0,.5);
+  box-shadow:none;
 
   /*
      Higher than the floating TOC/reading-mode buttons (z-index
@@ -4715,7 +4837,7 @@ body.reading-mode #readingModeFloat{
 
 <button id="bookmarkButton" class="toolButton iconButton" title="Bookmarks" aria-haspopup="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M6 3a1 1 0 0 0-1 1v17l7-4.5 7 4.5V4a1 1 0 0 0-1-1H6z"></path></svg></button>
 
-<button id="mediaButton" class="toolButton iconButton" style="display:none" title="Images and videos" aria-label="Images and videos" aria-haspopup="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="9" cy="10" r="1.8"></circle><path d="M21 16l-5-5-8 9"></path></svg></button>
+<button id="mediaButton" class="toolButton iconButton" title="Paper media" aria-label="Paper media" aria-haspopup="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="6.5" width="14" height="12" rx="2"></rect><path d="M7 3.5h13a1 1 0 0 1 1 1V15"></path><path d="M8 15l3-3 2 2 2-2 2.5 3"></path></svg></button>
 
 <button id="sourcesButton" class="toolButton" data-lt="sources" style="display:none" title="Sources" aria-label="Sources"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:5px;flex-shrink:0"><path d="M10 13a5 5 0 0 0 7.1 0l3-3a5 5 0 0 0-7.1-7.1l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.1 0l-3 3a5 5 0 0 0 7.1 7.1l1.7-1.7"/></svg>Sources</button>
 
@@ -4747,14 +4869,21 @@ body.reading-mode #readingModeFloat{
 <!-- ==========================================================
      IMAGES AND VIDEOS
 ========================================================== -->
-<div id="mediaPopup" class="hidden" role="dialog" aria-label="Images and videos">
+<div id="mediaPopup" class="hidden" role="dialog" aria-label="Paper media">
 <div id="mediaHeader">
-<h3 id="mediaTitle">Images &amp; Videos</h3>
-<button id="mediaCloseBtn" aria-label="Close images and videos" title="Close">✕</button>
+<h3 id="mediaTitle">Paper Media</h3>
+<button id="mediaCloseBtn" aria-label="Close paper media" title="Close">✕</button>
 </div>
-<div id="mediaTabs" class="hidden" role="tablist">
+<div id="mediaBar">
+<div id="mediaTabs" class="mediaSeg" role="tablist">
 <button id="mediaTabImages" type="button" role="tab">Images</button>
 <button id="mediaTabVideos" type="button" role="tab">Videos</button>
+</div>
+<div id="mediaViews" class="mediaSeg" role="group" aria-label="View">
+<button type="button" data-view="grid2" title="Two per row" aria-label="Two per row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.2"></rect><rect x="13" y="4" width="7" height="7" rx="1.2"></rect><rect x="4" y="13" width="7" height="7" rx="1.2"></rect><rect x="13" y="13" width="7" height="7" rx="1.2"></rect></svg></button>
+<button type="button" data-view="grid4" title="Four per row" aria-label="Four per row"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="4" width="3.6" height="3.6" rx=".7"></rect><rect x="8" y="4" width="3.6" height="3.6" rx=".7"></rect><rect x="13" y="4" width="3.6" height="3.6" rx=".7"></rect><rect x="18" y="4" width="3.6" height="3.6" rx=".7"></rect><rect x="3" y="10.2" width="3.6" height="3.6" rx=".7"></rect><rect x="8" y="10.2" width="3.6" height="3.6" rx=".7"></rect><rect x="13" y="10.2" width="3.6" height="3.6" rx=".7"></rect><rect x="18" y="10.2" width="3.6" height="3.6" rx=".7"></rect><rect x="3" y="16.4" width="3.6" height="3.6" rx=".7"></rect><rect x="8" y="16.4" width="3.6" height="3.6" rx=".7"></rect><rect x="13" y="16.4" width="3.6" height="3.6" rx=".7"></rect><rect x="18" y="16.4" width="3.6" height="3.6" rx=".7"></rect></svg></button>
+<button type="button" data-view="list" title="List" aria-label="List"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="4" height="4" rx="1"></rect><path d="M11 6.5h9.5"></path><rect x="3.5" y="10" width="4" height="4" rx="1"></rect><path d="M11 12h9.5"></path><rect x="3.5" y="15.5" width="4" height="4" rx="1"></rect><path d="M11 17.5h9.5"></path></svg></button>
+</div>
 </div>
 <div id="mediaContent"></div>
 </div>
@@ -4945,7 +5074,7 @@ body.reading-mode #readingModeFloat{
 <div id="menu">
 <button id="downloadBtn">Download PDF</button>
 <button id="newTabBtn">Open in New Tab</button>
-<button id="galleryBtn" style="display:none">View Images &amp; Videos</button>
+<button id="galleryBtn">Paper Media</button>
 <button id="copyLinkBtn">Share PDF</button>
 <button id="fullscreenBtn">Fullscreen</button>
   <button id="moreBtn" type="button" aria-expanded="false" aria-controls="moreList">More<span class="moreCaret" aria-hidden="true"></span></button>
@@ -19267,25 +19396,25 @@ document.addEventListener("click", event => {
 });
 
 /* ============================================================
-   IMAGES & VIDEOS OF THIS PAPER
+   PAPER MEDIA (the pictures and videos of this paper)
 
-   Lists the pictures and videos that descriptions.json attaches to
-   this paper, with the same thumbnails and lengths the category lists
-   show. Nothing is fetched for videos except their small thumbnail
-   pictures. With none of either, the toolbar button and the menu entry
-   stay hidden. Tapping a tile opens the picture or video page; its Back
-   button returns here and this popup opens again where it was.
+   Lists the pictures and videos that descriptions.json attaches to this
+   paper, with the same thumbnails and lengths the category lists show.
+   Only the small thumbnail pictures are fetched for videos. With none of
+   either, the toolbar button and the menu entry stay where they are but are
+   greyed out. Tapping a tile opens the picture or video page; coming back
+   brings back the same page, spot and zoom in the PDF, and the same tab,
+   view and scroll position in this popup.
 ============================================================ */
 
 const mediaButton = document.getElementById("mediaButton");
 const galleryMenuBtn = document.getElementById("galleryBtn");
 const mediaPopup = document.getElementById("mediaPopup");
 const mediaContent = document.getElementById("mediaContent");
-const mediaTabs = document.getElementById("mediaTabs");
 const mediaTabImages = document.getElementById("mediaTabImages");
 const mediaTabVideos = document.getElementById("mediaTabVideos");
+const mediaViewsEl = document.getElementById("mediaViews");
 const mediaCloseBtn = document.getElementById("mediaCloseBtn");
-const mediaTitleEl = document.getElementById("mediaTitle");
 
 function mediaEscape(text){
   return String(text == null ? "" : text)
@@ -19307,8 +19436,63 @@ function mediaItems(){
   return { images, videos };
 }
 
-const mediaState = { tab: "images", has: { images: 0, videos: 0 } };
+const MEDIA_VIEW_KEY = "pdfMediaView";
+const MEDIA_VIEWS = ["grid2", "grid4", "list"];
+
+function loadMediaView(){
+  try{
+    const v = window.localStorage.getItem(MEDIA_VIEW_KEY);
+    if(MEDIA_VIEWS.includes(v)) return v;
+  }catch{}
+  return "grid2";
+}
+
+const mediaState = { tab: "images", view: loadMediaView() };
 const mediaStorageKey = () => `pdfReaderMediaPopup:${file}`;
+
+/* Read once, when the page starts: set only when a tile was tapped, so a
+   plain open or a refresh always starts fresh. */
+const mediaReturn = (function(){
+  try{
+    const raw = sessionStorage.getItem(mediaStorageKey());
+    sessionStorage.removeItem(mediaStorageKey());
+    const saved = JSON.parse(raw || "null");
+    if(!saved || !saved.at || Date.now() - saved.at > 6 * 60 * 60 * 1000) return null;
+    return saved;
+  }catch{
+    return null;
+  }
+})();
+
+/* Where the person is in the PDF right now (page, spot on the page, zoom). */
+function captureViewState(){
+
+  try{
+
+    const first = pageViews.find(Boolean);
+    if(!first) return null;
+
+    const fitWidth = getFitWidthScale(first.page) || 1;
+    const nearest = getNearestVisiblePage();
+    const view = pageViews.find(v => v && v.pageNumber === nearest);
+    if(!view) return null;
+
+    const viewerRect = viewer.getBoundingClientRect();
+    const pageRect = view.pageDiv.getBoundingClientRect();
+    const maxX = Math.max(0, viewer.scrollWidth - viewer.clientWidth);
+
+    return {
+      page: nearest,
+      frac: pageRect.height > 0 ? (viewerRect.top + 8 - pageRect.top) / pageRect.height : 0,
+      scrollX: maxX > 0 ? viewer.scrollLeft / maxX : 0,
+      zoom: zoomLevel,
+      baseRatio: baseScale / fitWidth
+    };
+
+  }catch{
+    return null;
+  }
+}
 
 /* Same fallback the category lists use: .jpg, then .png, .webp, .jpeg. */
 function mediaThumbFallback(img){
@@ -19329,15 +19513,32 @@ function mediaEncodePath(path){
   return String(path).split("/").map(part => encodeURIComponent(part)).join("/");
 }
 
+function updateMediaTabLabels(imageCount, videoCount){
+  mediaTabImages.textContent = `Images (${imageCount})`;
+  mediaTabVideos.textContent = `Videos (${videoCount})`;
+  mediaTabImages.classList.toggle("empty", imageCount === 0);
+  mediaTabVideos.classList.toggle("empty", videoCount === 0);
+  mediaTabImages.setAttribute("aria-disabled", imageCount === 0 ? "true" : "false");
+  mediaTabVideos.setAttribute("aria-disabled", videoCount === 0 ? "true" : "false");
+}
+
 function renderMediaTab(){
 
   const { images, videos } = mediaItems();
   const showImages = mediaState.tab === "images";
 
+  updateMediaTabLabels(images.length, videos.length);
+
   mediaTabImages.classList.toggle("active", showImages);
   mediaTabVideos.classList.toggle("active", !showImages);
   mediaTabImages.setAttribute("aria-selected", showImages ? "true" : "false");
   mediaTabVideos.setAttribute("aria-selected", showImages ? "false" : "true");
+
+  mediaContent.className = "view-" + mediaState.view;
+  mediaViewsEl.querySelectorAll("button").forEach(button => {
+    button.classList.toggle("active", button.dataset.view === mediaState.view);
+    button.setAttribute("aria-pressed", button.dataset.view === mediaState.view ? "true" : "false");
+  });
 
   const here = location.href;
   const paperTitle = (paper && paper.title) || "";
@@ -19353,7 +19554,7 @@ function renderMediaTab(){
   href="image.html?image=${encodeURIComponent(image)}&paper=${encodeURIComponent(paperTitle)}&return=${encodeURIComponent(here)}"
   aria-label="${mediaEscape(name)}">
   <span class="mediaThumb"><img src="${mediaEscape(mediaEncodePath(image))}" alt="" loading="lazy" onerror="mediaImageMissing(this)"></span>
-  <span class="mediaName">${mediaEscape(name)}</span>
+  <span class="mediaText"><span class="mediaName">${mediaEscape(name)}</span></span>
 </a>`;
 
     }).join("");
@@ -19377,7 +19578,10 @@ function renderMediaTab(){
     <span class="mediaPlay"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"></path></svg></span>
     ${v.duration ? `<span class="mediaDuration">${mediaEscape(v.duration)}</span>` : ""}
   </span>
-  <span class="mediaName">${mediaEscape(name)}</span>
+  <span class="mediaText">
+    <span class="mediaName">${mediaEscape(name)}</span>
+    ${v.duration ? `<span class="mediaMeta">${mediaEscape(v.duration)}</span>` : ""}
+  </span>
 </a>`;
 
     }).join("");
@@ -19393,8 +19597,9 @@ window.mediaThumbFallback = mediaThumbFallback;
 function mediaImageMissing(img){
   const tile = img.closest(".mediaTile");
   if(tile) tile.remove();
-  mediaState.has.images = Math.max(0, mediaContent.querySelectorAll(".mediaTile").length);
-  mediaTabImages.textContent = `Images (${mediaState.has.images})`;
+  if(mediaState.tab === "images"){
+    mediaTabImages.textContent = `Images (${mediaContent.querySelectorAll(".mediaTile").length})`;
+  }
 }
 
 window.mediaImageMissing = mediaImageMissing;
@@ -19404,23 +19609,14 @@ function openMediaPopup(tab){
   const { images, videos } = mediaItems();
 
   if(!images.length && !videos.length){
+    showToast("This paper has no images or videos");
     return;
   }
-
-  mediaState.has.images = images.length;
-  mediaState.has.videos = videos.length;
 
   let want = tab || mediaState.tab;
   if(want === "videos" && !videos.length) want = "images";
   if(want === "images" && !images.length) want = "videos";
   mediaState.tab = want;
-
-  const both = images.length > 0 && videos.length > 0;
-
-  mediaTabs.classList.toggle("hidden", !both);
-  mediaTabImages.textContent = `Images (${images.length})`;
-  mediaTabVideos.textContent = `Videos (${videos.length})`;
-  mediaTitleEl.textContent = both ? "Images & Videos" : (images.length ? "Images" : "Videos");
 
   renderMediaTab();
 
@@ -19442,16 +19638,15 @@ function setupMediaButton(){
   const { images, videos } = mediaItems();
   const any = images.length > 0 || videos.length > 0;
 
-  mediaButton.style.display = any ? "" : "none";
-  galleryMenuBtn.style.display = any ? "" : "none";
+  // Never hidden: with nothing to show they are only greyed out.
+  mediaButton.classList.toggle("is-empty", !any);
+  galleryMenuBtn.classList.toggle("is-empty", !any);
+  mediaButton.setAttribute("aria-disabled", any ? "false" : "true");
+  galleryMenuBtn.setAttribute("aria-disabled", any ? "false" : "true");
 
-  if(images.length && videos.length){
-    mediaButton.title = "Images and videos";
-  }else if(images.length){
-    mediaButton.title = "Images";
-  }else if(videos.length){
-    mediaButton.title = "Videos";
-  }
+  const title = any ? "Paper media" : "Paper media (this paper has none)";
+  mediaButton.title = title;
+  galleryMenuBtn.title = title;
 }
 
 mediaButton.addEventListener("click", event => {
@@ -19473,18 +19668,49 @@ mediaCloseBtn.addEventListener("click", event => {
   closeMediaPopup();
 });
 
-mediaTabImages.addEventListener("click", () => { mediaState.tab = "images"; renderMediaTab(); });
-mediaTabVideos.addEventListener("click", () => { mediaState.tab = "videos"; renderMediaTab(); });
+function pickMediaTab(tab){
+  const { images, videos } = mediaItems();
+  if((tab === "images" && !images.length) || (tab === "videos" && !videos.length)){
+    return;
+  }
+  mediaState.tab = tab;
+  renderMediaTab();
+}
+
+mediaTabImages.addEventListener("click", () => pickMediaTab("images"));
+mediaTabVideos.addEventListener("click", () => pickMediaTab("videos"));
+
+mediaViewsEl.addEventListener("click", event => {
+
+  const button = event.target.closest("button[data-view]");
+
+  if(!button) return;
+
+  mediaState.view = button.dataset.view;
+
+  try{ window.localStorage.setItem(MEDIA_VIEW_KEY, mediaState.view); }catch{}
+
+  const keep = mediaContent.scrollTop;
+  renderMediaTab();
+  mediaContent.scrollTop = keep;
+});
 
 mediaPopup.addEventListener("click", event => {
 
   event.stopPropagation();
 
-  // Remember that this popup was open so Back from the picture / video page
-  // brings it up again.
+  // Remember exactly where things are, so coming Back from the picture or
+  // video page puts everything back: this popup (tab, view, scroll) and the
+  // PDF underneath it (page, spot on the page, zoom).
   if(event.target.closest("a[data-media]")){
     try{
-      sessionStorage.setItem(mediaStorageKey(), JSON.stringify({ tab: mediaState.tab, at: Date.now() }));
+      sessionStorage.setItem(mediaStorageKey(), JSON.stringify({
+        at: Date.now(),
+        popup: true,
+        tab: mediaState.tab,
+        scroll: mediaContent.scrollTop,
+        view: captureViewState()
+      }));
     }catch{}
   }
 });
@@ -19513,31 +19739,16 @@ setupMediaButton();
 // Deferred one tick: the popups it closes first are set up further down this script.
 setTimeout(function restoreMediaPopup(){
 
-  let saved = null;
-
-  try{
-    saved = JSON.parse(sessionStorage.getItem(mediaStorageKey()) || "null");
-    sessionStorage.removeItem(mediaStorageKey());
-  }catch{}
-
-  if(!saved || !saved.at || Date.now() - saved.at > 6 * 60 * 60 * 1000){
+  if(!mediaReturn || !mediaReturn.popup){
     return;
   }
 
-  // A refresh starts fresh; only coming back from a picture or video reopens it.
-  const nav = performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
-  if(nav && nav.type === "reload"){
-    return;
-  }
+  openMediaPopup(mediaReturn.tab);
 
-  openMediaPopup(saved.tab);
+  if(mediaReturn.scroll > 0){
+    mediaContent.scrollTop = mediaReturn.scroll;
+  }
 }, 0);
-
-window.addEventListener("pageshow", event => {
-  if(event.persisted){
-    try{ sessionStorage.removeItem(mediaStorageKey()); }catch{}
-  }
-});
 
 /* ============================================================
    BOOKMARKS
@@ -21621,9 +21832,34 @@ try{
   // A link like pdf.html?file=...&page=12 opens straight on that page
   // (and skips the "resume where you left off" question).
   let deepLinked = false;
+
+  // Coming back from a picture or video opened out of the Paper Media popup:
+  // go to the same page, the same spot on it and the same zoom as before.
+  if(mediaReturn && mediaReturn.view && mediaReturn.view.page > 0){
+    try{
+      const v = mediaReturn.view;
+      baseScale = getFitWidthScale(firstPage) * (v.baseRatio || 1);
+      zoomLevel = v.zoom || 1;
+      await rescaleAndRender();
+      const view = await ensurePageView(Math.min(pdfDoc.numPages, v.page));
+      if(view){
+        await renderPage(view);
+        const viewerRect = viewer.getBoundingClientRect();
+        const pageRect = view.pageDiv.getBoundingClientRect();
+        viewer.scrollTop = Math.max(0, pageRect.top - viewerRect.top + viewer.scrollTop + (v.frac || 0) * pageRect.height - 8);
+        viewer.scrollLeft = (v.scrollX || 0) * Math.max(0, viewer.scrollWidth - viewer.clientWidth);
+        pageInput.value = String(view.pageNumber);
+        deepLinked = true;
+        updateSideScroller();
+      }
+    }catch(error){
+      console.warn("Could not return to the previous spot:", error);
+    }
+  }
+
   try{
     const wantPage = parseInt(params.get("page"), 10);
-    if(wantPage > 0){
+    if(!deepLinked && wantPage > 0){
       const view = await ensurePageView(Math.min(pdfDoc.numPages, wantPage));
       if(view){
         pageInput.value = String(view.pageNumber);
