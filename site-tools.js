@@ -3191,3 +3191,93 @@ if(!tryAdd(false)){
   put("canShare", canShare);
   window.LT_SHARE = true;
 })();
+
+/* ---------------------------------------------------------------
+   Video page: "Open Parent PDF"
+   Same button the picture page has: finds the paper whose
+   descriptions.json entry lists this video and opens its PDF. Shows
+   "No Parent PDF" (greyed out) when none lists it, and stays out of the
+   way for videos opened from a pasted address.
+--------------------------------------------------------------- */
+(function(){
+  var here = (location.pathname.split("/").pop() || "").toLowerCase();
+  if(here !== "video.html") return;
+
+  function start(){
+    var menu = document.getElementById("menu");
+    if(!menu || document.getElementById("pdfButton")) return;
+
+    var q = new URLSearchParams(location.search);
+    var src = q.get("video") || "";
+    var source = q.get("source") || "";
+    if(!src || source === "link") return;   // a pasted address has no parent paper
+
+    var btn = document.createElement("button");
+    btn.id = "pdfButton";
+    btn.type = "button";
+    btn.textContent = "Looking for PDF\u2026";
+    btn.disabled = true;
+    btn.style.opacity = ".6";
+    btn.title = "Looking for the matching PDF\u2026";
+
+    var more = document.getElementById("moreBtn");
+    if(more && more.parentNode === menu){ menu.insertBefore(btn, more); }
+    else{ menu.appendChild(btn); }
+
+    function name(f){
+      return String(f || "").replace(/^#\$/, "").trim().split("/").pop().toLowerCase();
+    }
+    var want = src.trim().replace(/^#\$/, "").toLowerCase();
+    var wantName = name(src);
+    var paperHint = (q.get("paper") || "").trim().toLowerCase();
+
+    fetch("descriptions.json", {cache:"no-cache"})
+      .then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function(data){
+        var hits = [];
+        Object.keys(data).forEach(function(k){
+          var p = data[k];
+          if(!p || !Array.isArray(p.videos) || !p.url) return;
+          var found = p.videos.some(function(v){
+            var f = typeof v === "string" ? v : (v && v.file);
+            if(typeof f !== "string") return false;
+            return f.trim().replace(/^#\$/, "").toLowerCase() === want || name(f) === wantName;
+          });
+          if(found) hits.push(p);
+        });
+
+        var paper = null;
+        if(hits.length){
+          paper = hits.filter(function(p){ return String(p.title || "").trim().toLowerCase() === paperHint; })[0] || hits[0];
+        }
+
+        if(!paper){
+          btn.textContent = "No Parent PDF";
+          btn.title = "No matching PDF found for this video";
+          return;
+        }
+
+        // Two rounds of encoding, the way the picture page builds the same link
+        // (pdf.html decodes the values twice).
+        var url = "pdf.html?file=" + encodeURIComponent(encodeURIComponent(paper.url)) +
+          "&paper=" + encodeURIComponent(encodeURIComponent(paper.title || "")) +
+          "&return=" + encodeURIComponent(encodeURIComponent(location.href));
+
+        btn.disabled = false;
+        btn.style.opacity = "";
+        btn.textContent = "Open Parent PDF";
+        btn.title = "Open " + (paper.title || "the") + " PDF";
+        btn.addEventListener("click", function(){
+          try{ menu.style.display = "none"; }catch(e){}
+          location.assign(url);
+        });
+      })
+      .catch(function(){
+        btn.textContent = "PDF Unavailable";
+        btn.title = "Could not check for a matching PDF";
+      });
+  }
+
+  if(document.readyState === "loading"){ document.addEventListener("DOMContentLoaded", start); }
+  else{ start(); }
+})();

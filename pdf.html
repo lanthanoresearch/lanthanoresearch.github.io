@@ -866,6 +866,190 @@ input:focus-visible{
 }
 
 /* ============================================================
+   IMAGES & VIDEOS POPUP
+
+   Same footprint and look as the table of contents popup. Two tabs
+   (Images / Videos) when the paper has both, one plain list when it
+   has only one kind. Tiles look like the ones in the category lists.
+============================================================ */
+
+#mediaPopup{
+  position:fixed;
+  top:var(--viewer-top);
+  left:0;
+  right:0;
+  bottom:var(--title-bar-height);
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+  padding:14px 16px;
+  background:#1b1b1b;
+  border:0;
+  border-top:1px solid #333;
+  box-shadow:0 -6px 24px rgba(0,0,0,.5);
+  z-index:9500;
+}
+
+body.reading-mode #mediaPopup{
+  top:0;
+  bottom:0;
+  border-top:0;
+}
+
+#mediaPopup.hidden{
+  display:none;
+}
+
+#mediaHeader{
+  flex:0 0 auto;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  margin-bottom:10px;
+  padding-bottom:10px;
+  border-bottom:1px solid #333;
+}
+
+#mediaHeader h3{
+  margin:0;
+  padding:0;
+  font-size:16px;
+  color:#eee;
+}
+
+#mediaCloseBtn{
+  width:32px;
+  height:32px;
+  padding:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex:0 0 auto;
+  border-radius:7px;
+  font-size:16px;
+}
+
+#mediaTabs{
+  flex:0 0 auto;
+  display:flex;
+  gap:6px;
+  margin:0 0 12px;
+}
+
+#mediaTabs.hidden{
+  display:none;
+}
+
+#mediaTabs button{
+  flex:1 1 0;
+  padding:8px 10px;
+  border-radius:8px;
+  border:1px solid #3a3a3a;
+  background:#242424;
+  color:#bbb;
+  font-size:14px;
+  cursor:pointer;
+}
+
+#mediaTabs button.active{
+  background:#333;
+  border-color:#555;
+  color:#fff;
+  font-weight:bold;
+}
+
+#mediaContent{
+  flex:1 1 auto;
+  min-height:0;
+  overflow-y:auto;
+}
+
+.mediaGrid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(112px,1fr));
+  gap:10px;
+  padding-bottom:12px;
+}
+
+.mediaTile{
+  display:block;
+  min-width:0;
+  color:#ddd;
+  text-decoration:none;
+}
+
+.mediaThumb{
+  position:relative;
+  display:block;
+  aspect-ratio:1/1;
+  overflow:hidden;
+  border-radius:8px;
+  background:linear-gradient(145deg,#232323,#161616);
+  border:1px solid #2c2c2c;
+  box-sizing:border-box;
+  container-type:inline-size;
+}
+
+.mediaTile:hover .mediaThumb{
+  border-color:#555;
+}
+
+.mediaThumb img{
+  position:absolute;
+  top:0;
+  left:0;
+  width:100%;
+  height:100%;
+  object-fit:cover;
+}
+
+.mediaPlay{
+  position:absolute;
+  top:50%;
+  left:50%;
+  width:clamp(26px,40cqw,48px);
+  height:clamp(26px,40cqw,48px);
+  transform:translate(-50%,-50%);
+  border-radius:50%;
+  background:rgba(0,0,0,.6);
+  border:1px solid rgba(255,255,255,.35);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  color:#fff;
+}
+
+.mediaPlay svg{
+  width:44%;
+  height:44%;
+}
+
+.mediaDuration{
+  position:absolute;
+  right:6px;
+  bottom:6px;
+  padding:1px 5px;
+  border-radius:4px;
+  background:rgba(0,0,0,.75);
+  font-size:11px;
+  line-height:1.3;
+  color:#fff;
+}
+
+.mediaName{
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+  margin-top:5px;
+  font-size:12px;
+  line-height:1.3;
+  color:#bbb;
+  word-break:break-word;
+}
+
+/* ============================================================
    TABLE OF CONTENTS BUTTON
 ============================================================ */
 
@@ -4531,6 +4715,8 @@ body.reading-mode #readingModeFloat{
 
 <button id="bookmarkButton" class="toolButton iconButton" title="Bookmarks" aria-haspopup="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M6 3a1 1 0 0 0-1 1v17l7-4.5 7 4.5V4a1 1 0 0 0-1-1H6z"></path></svg></button>
 
+<button id="mediaButton" class="toolButton iconButton" style="display:none" title="Images and videos" aria-label="Images and videos" aria-haspopup="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="9" cy="10" r="1.8"></circle><path d="M21 16l-5-5-8 9"></path></svg></button>
+
 <button id="sourcesButton" class="toolButton" data-lt="sources" style="display:none" title="Sources" aria-label="Sources"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:5px;flex-shrink:0"><path d="M10 13a5 5 0 0 0 7.1 0l3-3a5 5 0 0 0-7.1-7.1l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.1 0l-3 3a5 5 0 0 0 7.1 7.1l1.7-1.7"/></svg>Sources</button>
 
 <div class="pageControls">
@@ -4557,6 +4743,20 @@ body.reading-mode #readingModeFloat{
 <button id="tocCloseBtn" aria-label="Close table of contents" title="Close">✕</button>
 </div>
 <div id="tocContent"></div>
+</div>
+<!-- ==========================================================
+     IMAGES AND VIDEOS
+========================================================== -->
+<div id="mediaPopup" class="hidden" role="dialog" aria-label="Images and videos">
+<div id="mediaHeader">
+<h3 id="mediaTitle">Images &amp; Videos</h3>
+<button id="mediaCloseBtn" aria-label="Close images and videos" title="Close">✕</button>
+</div>
+<div id="mediaTabs" class="hidden" role="tablist">
+<button id="mediaTabImages" type="button" role="tab">Images</button>
+<button id="mediaTabVideos" type="button" role="tab">Videos</button>
+</div>
+<div id="mediaContent"></div>
 </div>
 <!-- ==========================================================
      BOOKMARKS
@@ -4745,6 +4945,7 @@ body.reading-mode #readingModeFloat{
 <div id="menu">
 <button id="downloadBtn">Download PDF</button>
 <button id="newTabBtn">Open in New Tab</button>
+<button id="galleryBtn" style="display:none">View Images &amp; Videos</button>
 <button id="copyLinkBtn">Share PDF</button>
 <button id="fullscreenBtn">Fullscreen</button>
   <button id="moreBtn" type="button" aria-expanded="false" aria-controls="moreList">More<span class="moreCaret" aria-hidden="true"></span></button>
@@ -6780,6 +6981,7 @@ function setReadingMode(enabled){
 
     searchPopup.classList.add("hidden");
     tocPopup.classList.add("hidden");
+    if(typeof closeMediaPopup === "function") closeMediaPopup();
     closeBookmarkPopup();
     closeSettingsMenu();
 
@@ -19020,6 +19222,9 @@ function setupTocButton(outlineItems){
 */
 function closeToc(){
   tocPopup.classList.add("hidden");
+  // Search, bookmarks, the menu and the read aloud settings all close the
+  // table of contents first; the images and videos popup goes with it.
+  if(typeof closeMediaPopup === "function") closeMediaPopup();
 }
 
 tocButton.addEventListener("click", event => {
@@ -19029,6 +19234,7 @@ tocButton.addEventListener("click", event => {
   closeSearch();
   closeBookmarkPopup();
   closeSettingsMenu();
+  if(typeof closeMediaPopup === "function") closeMediaPopup();
 
   if(tocPopup.classList.contains("hidden")){
     tocPopup.classList.remove("hidden");
@@ -19058,6 +19264,279 @@ document.addEventListener("click", event => {
   }
 
   closeToc();
+});
+
+/* ============================================================
+   IMAGES & VIDEOS OF THIS PAPER
+
+   Lists the pictures and videos that descriptions.json attaches to
+   this paper, with the same thumbnails and lengths the category lists
+   show. Nothing is fetched for videos except their small thumbnail
+   pictures. With none of either, the toolbar button and the menu entry
+   stay hidden. Tapping a tile opens the picture or video page; its Back
+   button returns here and this popup opens again where it was.
+============================================================ */
+
+const mediaButton = document.getElementById("mediaButton");
+const galleryMenuBtn = document.getElementById("galleryBtn");
+const mediaPopup = document.getElementById("mediaPopup");
+const mediaContent = document.getElementById("mediaContent");
+const mediaTabs = document.getElementById("mediaTabs");
+const mediaTabImages = document.getElementById("mediaTabImages");
+const mediaTabVideos = document.getElementById("mediaTabVideos");
+const mediaCloseBtn = document.getElementById("mediaCloseBtn");
+const mediaTitleEl = document.getElementById("mediaTitle");
+
+function mediaEscape(text){
+  return String(text == null ? "" : text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function mediaItems(){
+
+  const images = ((paper && paper.images) || [])
+    .filter(image => typeof image === "string" && image.trim() && !image.trim().startsWith("#$"));
+
+  const videos = ((paper && paper.videos) || [])
+    .map(v => typeof v === "string" ? { file: v } : v)
+    .filter(v => v && typeof v.file === "string" && v.file.trim() && !v.group && !v.file.trim().startsWith("#$"));
+
+  return { images, videos };
+}
+
+const mediaState = { tab: "images", has: { images: 0, videos: 0 } };
+const mediaStorageKey = () => `pdfReaderMediaPopup:${file}`;
+
+/* Same fallback the category lists use: .jpg, then .png, .webp, .jpeg. */
+function mediaThumbFallback(img){
+
+  const exts = ["png", "webp", "jpeg"];
+  const tried = Number(img.dataset.tried || 0);
+
+  if(tried >= exts.length || !/\.[a-z]+$/i.test(img.src)){
+    img.remove();
+    return;
+  }
+
+  img.dataset.tried = tried + 1;
+  img.src = img.src.replace(/\.[a-z]+$/i, "." + exts[tried]);
+}
+
+function mediaEncodePath(path){
+  return String(path).split("/").map(part => encodeURIComponent(part)).join("/");
+}
+
+function renderMediaTab(){
+
+  const { images, videos } = mediaItems();
+  const showImages = mediaState.tab === "images";
+
+  mediaTabImages.classList.toggle("active", showImages);
+  mediaTabVideos.classList.toggle("active", !showImages);
+  mediaTabImages.setAttribute("aria-selected", showImages ? "true" : "false");
+  mediaTabVideos.setAttribute("aria-selected", showImages ? "false" : "true");
+
+  const here = location.href;
+  const paperTitle = (paper && paper.title) || "";
+  let html = "";
+
+  if(showImages){
+
+    html = images.map(image => {
+
+      const name = image.split("/").pop().replace(/\.[^/.]+$/, "");
+
+      return `<a class="mediaTile" data-media="1"
+  href="image.html?image=${encodeURIComponent(image)}&paper=${encodeURIComponent(paperTitle)}&return=${encodeURIComponent(here)}"
+  aria-label="${mediaEscape(name)}">
+  <span class="mediaThumb"><img src="${mediaEscape(mediaEncodePath(image))}" alt="" loading="lazy" onerror="mediaImageMissing(this)"></span>
+  <span class="mediaName">${mediaEscape(name)}</span>
+</a>`;
+
+    }).join("");
+
+  }else{
+
+    html = videos.map(v => {
+
+      const vfile = v.file.trim();
+      const base = vfile.split("/").pop().replace(/\.[^/.]+$/, "");
+      const name = v.title || base;
+      const thumbPath = (v.thumbnail && String(v.thumbnail).trim())
+        ? String(v.thumbnail).trim()
+        : "thumbnails/" + base + ".jpg";
+
+      return `<a class="mediaTile" data-media="1"
+  href="video.html?video=${encodeURIComponent(vfile)}${v.source === "site" ? "" : "&source=r2"}&title=${encodeURIComponent(name)}&paper=${encodeURIComponent(paperTitle)}&return=${encodeURIComponent(here)}"
+  aria-label="Play ${mediaEscape(name)}${v.duration ? " (" + mediaEscape(v.duration) + ")" : ""}">
+  <span class="mediaThumb">
+    <img src="${mediaEscape(mediaEncodePath(thumbPath))}" alt="" loading="lazy" onerror="mediaThumbFallback(this)">
+    <span class="mediaPlay"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"></path></svg></span>
+    ${v.duration ? `<span class="mediaDuration">${mediaEscape(v.duration)}</span>` : ""}
+  </span>
+  <span class="mediaName">${mediaEscape(name)}</span>
+</a>`;
+
+    }).join("");
+  }
+
+  mediaContent.innerHTML = `<div class="mediaGrid">${html}</div>`;
+  mediaContent.scrollTop = 0;
+}
+
+window.mediaThumbFallback = mediaThumbFallback;
+
+// A listed picture that isn't on the site yet just doesn't show; the count follows.
+function mediaImageMissing(img){
+  const tile = img.closest(".mediaTile");
+  if(tile) tile.remove();
+  mediaState.has.images = Math.max(0, mediaContent.querySelectorAll(".mediaTile").length);
+  mediaTabImages.textContent = `Images (${mediaState.has.images})`;
+}
+
+window.mediaImageMissing = mediaImageMissing;
+
+function openMediaPopup(tab){
+
+  const { images, videos } = mediaItems();
+
+  if(!images.length && !videos.length){
+    return;
+  }
+
+  mediaState.has.images = images.length;
+  mediaState.has.videos = videos.length;
+
+  let want = tab || mediaState.tab;
+  if(want === "videos" && !videos.length) want = "images";
+  if(want === "images" && !images.length) want = "videos";
+  mediaState.tab = want;
+
+  const both = images.length > 0 && videos.length > 0;
+
+  mediaTabs.classList.toggle("hidden", !both);
+  mediaTabImages.textContent = `Images (${images.length})`;
+  mediaTabVideos.textContent = `Videos (${videos.length})`;
+  mediaTitleEl.textContent = both ? "Images & Videos" : (images.length ? "Images" : "Videos");
+
+  renderMediaTab();
+
+  closeSearch();
+  closeBookmarkPopup();
+  closeSettingsMenu();
+  tocPopup.classList.add("hidden");
+  menu.style.display = "none";
+
+  mediaPopup.classList.remove("hidden");
+}
+
+function closeMediaPopup(){
+  mediaPopup.classList.add("hidden");
+}
+
+function setupMediaButton(){
+
+  const { images, videos } = mediaItems();
+  const any = images.length > 0 || videos.length > 0;
+
+  mediaButton.style.display = any ? "" : "none";
+  galleryMenuBtn.style.display = any ? "" : "none";
+
+  if(images.length && videos.length){
+    mediaButton.title = "Images and videos";
+  }else if(images.length){
+    mediaButton.title = "Images";
+  }else if(videos.length){
+    mediaButton.title = "Videos";
+  }
+}
+
+mediaButton.addEventListener("click", event => {
+  event.stopPropagation();
+  if(mediaPopup.classList.contains("hidden")){
+    openMediaPopup();
+  }else{
+    closeMediaPopup();
+  }
+});
+
+galleryMenuBtn.addEventListener("click", event => {
+  event.stopPropagation();
+  openMediaPopup();
+});
+
+mediaCloseBtn.addEventListener("click", event => {
+  event.stopPropagation();
+  closeMediaPopup();
+});
+
+mediaTabImages.addEventListener("click", () => { mediaState.tab = "images"; renderMediaTab(); });
+mediaTabVideos.addEventListener("click", () => { mediaState.tab = "videos"; renderMediaTab(); });
+
+mediaPopup.addEventListener("click", event => {
+
+  event.stopPropagation();
+
+  // Remember that this popup was open so Back from the picture / video page
+  // brings it up again.
+  if(event.target.closest("a[data-media]")){
+    try{
+      sessionStorage.setItem(mediaStorageKey(), JSON.stringify({ tab: mediaState.tab, at: Date.now() }));
+    }catch{}
+  }
+});
+
+document.addEventListener("click", event => {
+
+  if(mediaPopup.classList.contains("hidden")){
+    return;
+  }
+
+  if(mediaPopup.contains(event.target) || event.target.closest("#mediaButton") || event.target.closest("#galleryBtn")){
+    return;
+  }
+
+  closeMediaPopup();
+});
+
+document.addEventListener("keydown", event => {
+  if(event.key === "Escape" && !mediaPopup.classList.contains("hidden")){
+    closeMediaPopup();
+  }
+});
+
+setupMediaButton();
+
+// Deferred one tick: the popups it closes first are set up further down this script.
+setTimeout(function restoreMediaPopup(){
+
+  let saved = null;
+
+  try{
+    saved = JSON.parse(sessionStorage.getItem(mediaStorageKey()) || "null");
+    sessionStorage.removeItem(mediaStorageKey());
+  }catch{}
+
+  if(!saved || !saved.at || Date.now() - saved.at > 6 * 60 * 60 * 1000){
+    return;
+  }
+
+  // A refresh starts fresh; only coming back from a picture or video reopens it.
+  const nav = performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
+  if(nav && nav.type === "reload"){
+    return;
+  }
+
+  openMediaPopup(saved.tab);
+}, 0);
+
+window.addEventListener("pageshow", event => {
+  if(event.persisted){
+    try{ sessionStorage.removeItem(mediaStorageKey()); }catch{}
+  }
 });
 
 /* ============================================================
