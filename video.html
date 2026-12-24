@@ -365,15 +365,18 @@ header{
 
   display:block;
 
-  width:auto;
+  /* Always fills the viewing area, so a small video is scaled up on a
+     big screen instead of stopping at its own pixel size. object-fit
+     keeps its shape. */
+  width:100%;
 
-  height:auto;
+  height:100%;
 
-  max-width:100%;
+  min-width:0;
 
-  max-height:100%;
+  min-height:0;
 
-  background:#000;
+  background:transparent;
 
   object-fit:contain;
 }
@@ -8875,6 +8878,20 @@ function toggleFullscreen(){
        visible and usable instead of vanishing the moment fullscreen
        engages.
     */
+    // iPhones only allow the video itself to go full screen, through
+    // Apple's own player.
+    if(
+        !videoStage.requestFullscreen &&
+        !video.requestFullscreen &&
+        typeof video.webkitEnterFullscreen === "function"
+    ){
+
+        try{ video.webkitEnterFullscreen(); }catch(error){}
+
+        return;
+
+    }
+
     const request =
         videoStage.requestFullscreen
             ? videoStage.requestFullscreen()
