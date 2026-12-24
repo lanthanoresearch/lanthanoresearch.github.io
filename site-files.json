@@ -1,6 +1,6 @@
 {
- "count": 333,
- "totalBytes": 329020025,
+ "count": 334,
+ "totalBytes": 339082075,
  "files": [
   {
    "path": "1 Thessalonians Original Text.png",
@@ -16,6 +16,11 @@
    "path": "1000 tons of TNT.png",
    "size": 1098270,
    "hash": "0daecde44b22888f"
+  },
+  {
+   "path": "12 Laws.png",
+   "size": 10062050,
+   "hash": "65be66844a1880c1"
   },
   {
    "path": "12528.png",
