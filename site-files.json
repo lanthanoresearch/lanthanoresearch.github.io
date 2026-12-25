@@ -1,6 +1,6 @@
 {
- "count": 334,
- "totalBytes": 339103435,
+ "count": 335,
+ "totalBytes": 342266971,
  "files": [
   {
    "path": "1 Thessalonians Original Text.png",
@@ -281,6 +281,11 @@
    "path": "CDC Misinformation (Polio).png",
    "size": 145924,
    "hash": "1721ae8865070b81"
+  },
+  {
+   "path": "Chakras.png",
+   "size": 3159235,
+   "hash": "133fdcf0f81b2ba6"
   },
   {
    "path": "ChatGPT and the wrong horizon.png",
@@ -1144,8 +1149,8 @@
   },
   {
    "path": "search-index.json",
-   "size": 1064040,
-   "hash": "dfc785114886daeb"
+   "size": 1068341,
+   "hash": "5db09ec6a3a8f7ea"
   },
   {
    "path": "Seasons.png",
